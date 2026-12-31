@@ -46,6 +46,7 @@ internal data class DailyPanelMetrics(
     val dayHeight: Dp,
     val legendHeight: Dp,
     val recordContentHeight: Dp,
+    val maxPanelHeight: Dp,
 ) {
     val contentHeight: Dp
         get() = maxOf(
@@ -53,10 +54,11 @@ internal data class DailyPanelMetrics(
             recordContentHeight,
             20.dp + monthHeaderHeight + weekdayHeight + 4.dp + dayHeight * 6 + 5.dp + legendHeight,
         )
+    val panelHeight: Dp get() = minOf(contentHeight, maxPanelHeight)
 }
 
 @Composable
-private fun dailyPanelMetrics(width: Dp): DailyPanelMetrics {
+private fun dailyPanelMetrics(width: Dp, maxPanelHeight: Dp): DailyPanelMetrics {
     val density = LocalDensity.current
     val typography = MaterialTheme.typography
     val textMeasurer = rememberTextMeasurer()
@@ -88,6 +90,7 @@ private fun dailyPanelMetrics(width: Dp): DailyPanelMetrics {
             dayHeight = dayHeightPx.toDp(),
             legendHeight = typography.labelSmall.lineHeight.toDp(),
             recordContentHeight = 60.sp.toDp() + typography.bodyLarge.lineHeight.toDp() + 264.dp,
+            maxPanelHeight = maxPanelHeight,
         )
     }
 }
@@ -110,15 +113,14 @@ internal fun DailyPageScaffold(
             modifier = Modifier.fillMaxSize().padding(contentPadding)
                 .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
         ) {
-            val metrics = dailyPanelMetrics(maxWidth)
             val available = (maxHeight - 98.dp).coerceAtLeast(0.dp)
             val detailsReserve = minOf(160.dp, available / 3f)
-            val panelHeight = minOf(metrics.contentHeight, available - detailsReserve)
+            val metrics = dailyPanelMetrics(maxWidth, available - detailsReserve)
             Column(Modifier.fillMaxSize().testTag("daily_page")) {
                 CompactPageHeader(onOpenSettings)
                 Spacer(Modifier.height(10.dp))
                 Card(
-                    modifier = Modifier.fillMaxWidth().height(panelHeight).testTag("daily_main_panel"),
+                    modifier = Modifier.fillMaxWidth().height(metrics.panelHeight).testTag("daily_main_panel"),
                     shape = RoundedCornerShape(30.dp),
                     colors = CardDefaults.cardColors(containerColor = PerContextTheme.colors.hero),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -128,7 +130,7 @@ internal fun DailyPageScaffold(
                         Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                             .testTag("daily_panel_scroll"),
                     ) {
-                        Box(Modifier.fillMaxWidth().heightIn(min = metrics.contentHeight)) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = metrics.panelHeight)) {
                             panel(metrics)
                         }
                     }

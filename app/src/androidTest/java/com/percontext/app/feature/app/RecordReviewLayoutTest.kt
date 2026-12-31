@@ -102,6 +102,58 @@ class RecordReviewLayoutTest {
     fun clearViewModels() = composeRule.runOnUiThread { viewModels.clear() }
 
     @Test
+    fun shortScreenShowsTheFullStopButtonAndKeepsCalendarNavigationReachable() {
+        showApp(width = 360, height = 672, fontScale = 1f, withContext = false)
+        assertFirstScreenControls("short")
+        val original = anchors()
+        selectTab("回顾")
+        assertAnchors(original, anchors())
+        assertFullyVisible("previous_month")
+        assertFullyVisible("next_month")
+        composeRule.onNodeWithTag("previous_month").performClick()
+        composeRule.onNodeWithText("2026 年 7 月").assertIsDisplayed()
+        composeRule.onNodeWithTag("next_month").performClick()
+        composeRule.onNodeWithText("2026 年 8 月").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_day_2026-08-31").performScrollTo().performClick()
+        composeRule.onNodeWithTag("selected_day_recordings").performScrollTo().assertIsDisplayed()
+        assertAnchors(original, anchors())
+    }
+
+    @Test
+    fun shortScreenWithLargerTextCanStopWithoutScrolling() {
+        showApp(width = 360, height = 672, fontScale = 1.6f, withContext = false)
+        assertFirstScreenControls("short-large")
+    }
+
+    private fun assertFirstScreenControls(name: String) {
+        val original = anchors()
+        assertFullyVisible("recording_action_button")
+        evidence("$name-ready", original)
+        composeRule.runOnIdle {
+            fixture.recordingSession.value = RecordingSession.Recording(System.currentTimeMillis() - 3_600_000L)
+        }
+        composeRule.waitForIdle()
+        assertAnchors(original, anchors())
+        assertEquals(0f, scrollPosition("daily_panel_scroll"), 0.001f)
+        listOf("recording_timer", "recording_status", "recording_action_button").forEach { tag ->
+            assertFullyVisible(tag)
+            assertContains(bounds("daily_main_panel"), bounds(tag))
+        }
+        evidence("$name-stop", anchors())
+        composeRule.onNodeWithContentDescription("停止录音").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(1, fixture.stopRequests) }
+    }
+
+    @Test
+    fun cancellingATranscriptionReachesTheSessionForThatRecording() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        composeRule.runOnIdle { fixture.queueFirstRecording() }
+        composeRule.onNodeWithText("等待转写").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("layout_1"), fixture.cancelRequests) }
+    }
+
+    @Test
     fun standardScreenPreservesCrossPageAnchorsAndBothScrolledLists() {
         showApp(width = 392, height = 800, fontScale = 1f, withContext = true)
         val original = anchors()
@@ -537,12 +589,22 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
     override val providerSettings = MutableStateFlow(LlmSettings())
     override val settings = MutableStateFlow(AppearanceSettings())
     val reviewRequests = mutableListOf<String>()
+    val cancelRequests = mutableListOf<String>()
+    var stopRequests = 0
     var startRequests = 0
+    fun queueFirstRecording() {
+        records.value = records.value.mapIndexed { index, record ->
+            if (index == 0) record.copy(transcriptStatus = TranscriptStatus.QUEUED) else record
+        }
+    }
     override fun startRecording() { startRequests++ }
-    override fun stopRecording() = Unit
+    override fun stopRecording() { stopRequests++ }
     override suspend fun isTranscriptionAvailable() = true
     override suspend fun requestTranscription(recordId: String) = true
-    override suspend fun cancelTranscription(recordId: String) = true
+    override suspend fun cancelTranscription(recordId: String): Boolean {
+        cancelRequests += recordId
+        return true
+    }
     override suspend fun deleteRecording(recordId: String) = RecordingDeletion.NOT_FOUND
     override fun toggle(record: VoiceRecord) = Unit
     override fun seekTo(recordId: String, fraction: Float) = Unit

@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
@@ -45,10 +46,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -71,10 +69,12 @@ import com.percontext.app.ui.theme.SurfaceColor
 @Composable
 internal fun RecordingCard(
     record: VoiceRecord,
+    time: String,
     playback: PlaybackState,
     onTogglePlayback: () -> Unit,
     onSeekPlayback: (Float) -> Unit,
     onRequestTranscription: () -> Unit,
+    onCancelTranscription: () -> Unit,
     onRequestDelete: () -> Unit,
     onOpenTranscript: () -> Unit,
     loadAudioSize: suspend (VoiceRecord) -> Long?,
@@ -94,16 +94,6 @@ internal fun RecordingCard(
         0f
     }
     val transcriptAvailable = record.transcriptStatus == TranscriptStatus.SUCCEEDED
-    val transcriptionRunning = record.transcriptStatus == TranscriptStatus.QUEUED ||
-        record.transcriptStatus == TranscriptStatus.PROCESSING
-    val transcriptionRequestable = record.transcriptStatus == TranscriptStatus.NOT_REQUESTED ||
-        record.transcriptStatus == TranscriptStatus.NO_SPEECH ||
-        record.transcriptStatus == TranscriptStatus.FAILED
-    val recordingLabel = if (record.status == RecordStatus.CORRUPTED) {
-        "文件可能损坏"
-    } else {
-        "原始录音"
-    }
 
     Card(
         modifier = Modifier
@@ -127,7 +117,7 @@ internal fun RecordingCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -149,63 +139,46 @@ internal fun RecordingCard(
                         tint = InkColor,
                     )
                 }
-                Spacer(Modifier.size(12.dp))
+                Spacer(Modifier.size(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = formatRecordDate(record.createdAtMillis),
+                        text = time,
                         color = InkColor,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "$recordingLabel · ${formatDuration(record.durationMillis)} · " +
-                            formatFileSize(fileSize),
-                        color = if (record.status == RecordStatus.CORRUPTED) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MutedColor
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.size(6.dp))
-                IconButton(
-                    onClick = onRequestTranscription,
-                    enabled = transcriptionRequestable,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    if (transcriptionRunning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .semantics { contentDescription = "转写中" },
-                            strokeWidth = 2.dp,
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "时长 ${formatDuration(record.durationMillis)}",
+                            color = InkColor,
+                            style = MaterialTheme.typography.labelMedium,
                         )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_transcribe),
-                            contentDescription = if (record.transcriptStatus == TranscriptStatus.SUCCEEDED) {
-                                "转写已完成"
-                            } else {
-                                "转写录音"
-                            },
-                            tint = if (record.transcriptStatus == TranscriptStatus.SUCCEEDED) {
-                                MutedColor
-                            } else {
-                                LocalColor
-                            },
+                        Text(
+                            text = formatFileSize(fileSize),
+                            color = MutedColor,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
-                Spacer(Modifier.size(4.dp))
+                if (transcriptAvailable) {
+                    TextButton(
+                        onClick = onOpenTranscript,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text("查看转写", color = LocalColor, style = MaterialTheme.typography.labelMedium)
+                    }
+                } else if (record.transcriptStatus == TranscriptStatus.NOT_REQUESTED) {
+                    IconButton(onClick = onRequestTranscription) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_transcribe),
+                            contentDescription = "转写录音",
+                            tint = LocalColor,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onRequestDelete,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
@@ -214,6 +187,14 @@ internal fun RecordingCard(
                     )
                 }
             }
+            if (record.status == RecordStatus.CORRUPTED) {
+                Text(
+                    text = "文件可能损坏",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            TranscriptionStatus(record.transcriptStatus, onRequestTranscription, onCancelTranscription)
             if (selected) {
                 Spacer(Modifier.height(10.dp))
                 Slider(
@@ -244,35 +225,33 @@ internal fun RecordingCard(
                     )
                 }
             }
-            TranscriptionStatusMessage(record)
         }
     }
 }
 
 @Composable
-private fun TranscriptionStatusMessage(
-    record: VoiceRecord,
+private fun TranscriptionStatus(
+    status: TranscriptStatus,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
 ) {
-    when (record.transcriptStatus) {
-        TranscriptStatus.NOT_REQUESTED -> Unit
-
-        TranscriptStatus.QUEUED,
-        TranscriptStatus.PROCESSING,
-        -> Unit
-
-        TranscriptStatus.SUCCEEDED -> Unit
-
-        TranscriptStatus.NO_SPEECH, TranscriptStatus.FAILED -> {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = if (record.transcriptStatus == TranscriptStatus.NO_SPEECH) {
-                    "未识别到有效语音"
-                } else {
-                    "转写失败，录音已保留"
-                },
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
+    val message = when (status) {
+        TranscriptStatus.NOT_REQUESTED, TranscriptStatus.SUCCEEDED -> return
+        TranscriptStatus.QUEUED -> "等待转写"
+        TranscriptStatus.PROCESSING -> "正在转写"
+        TranscriptStatus.NO_SPEECH -> "未识别到有效语音"
+        TranscriptStatus.FAILED -> "转写失败，录音已保留"
+    }
+    val active = status == TranscriptStatus.QUEUED || status == TranscriptStatus.PROCESSING
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = message,
+            modifier = Modifier.weight(1f),
+            color = if (status == TranscriptStatus.FAILED) MaterialTheme.colorScheme.error else MutedColor,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        TextButton(onClick = if (active) onCancel else onRetry) {
+            Text(if (active) "取消转写" else "重试转写", color = LocalColor)
         }
     }
 }
@@ -414,8 +393,8 @@ internal fun DeleteRecordingDialog(
         title = { Text("删除这段原始录音？") },
         text = {
             Text(
-                "将删除 ${formatRecordDate(record.createdAtMillis)} 的音频文件和本地记录。" +
-                    "此操作无法撤销。",
+                "将删除 ${formatRecordDate(record.createdAtMillis)} 的录音和本地转写，" +
+                    "并移除它与回顾的来源关联。已有回顾的正文不会自动更改。此操作无法撤销。",
             )
         },
         confirmButton = {

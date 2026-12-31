@@ -1,4 +1,5 @@
 package com.percontext.app.feature.record
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -33,9 +35,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.percontext.app.R
@@ -50,6 +54,7 @@ import kotlinx.coroutines.delay
 internal fun RecordingHero(
     session: RecordingSession,
     inputLevel: Float,
+    panelHeight: Dp,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     modifier: Modifier = Modifier,
@@ -70,6 +75,15 @@ internal fun RecordingHero(
     val buttonEnabled = session is RecordingSession.Idle ||
         session is RecordingSession.Failed || session is RecordingSession.Recording
     val isRecording = session is RecordingSession.Recording
+    val compact = panelHeight < 340.dp
+    val topPadding = if (compact) 10.dp else 24.dp
+    val timerHeight = if (compact) 48.sp else 60.sp
+    val statusHeight = MaterialTheme.typography.bodyLarge.lineHeight
+    val actionArea = with(LocalDensity.current) {
+        (panelHeight - topPadding - timerHeight.toDp() - statusHeight.toDp() - 20.dp)
+            .coerceIn(136.dp, 220.dp)
+    }
+    val buttonSize = minOf(124.dp, actionArea - 32.dp)
 
     Box(modifier = modifier) {
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -102,15 +116,19 @@ internal fun RecordingHero(
             )
         }
         Column(
-            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = topPadding, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 text = formatDuration(elapsedMillis),
                 modifier = Modifier.fillMaxWidth().testTag("recording_timer"),
                 color = colors.heroInk,
-                fontSize = 50.sp,
-                lineHeight = 60.sp,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 20.sp,
+                    maxFontSize = if (compact) 40.sp else 50.sp,
+                ),
+                maxLines = 1,
+                lineHeight = timerHeight,
                 textAlign = TextAlign.Center,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 1.sp,
@@ -128,13 +146,13 @@ internal fun RecordingHero(
             )
             Spacer(Modifier.height(8.dp))
             Box(
-                modifier = Modifier.size(220.dp).clipToBounds().testTag("recording_action_area"),
+                modifier = Modifier.size(actionArea).clipToBounds().testTag("recording_action_area"),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isRecording) RecordingRipple(inputLevel)
+                if (isRecording) RecordingRipple(inputLevel, buttonSize)
                 Button(
                     onClick = if (isRecording) onStopRecording else onStartRecording,
-                    modifier = Modifier.size(124.dp).testTag("recording_action_button").shadow(
+                    modifier = Modifier.size(buttonSize).testTag("recording_action_button").shadow(
                         elevation = 18.dp,
                         shape = CircleShape,
                         ambientColor = if (isRecording) InkColor.copy(alpha = 0.24f)
@@ -173,7 +191,7 @@ internal fun RecordingHero(
 }
 
 @Composable
-private fun RecordingRipple(inputLevel: Float) {
+private fun RecordingRipple(inputLevel: Float, buttonSize: Dp) {
     val rippleColor = PerContextTheme.colors.heroAction
     val visibleLevel by animateFloatAsState(
         targetValue = inputLevel.coerceIn(0f, 1f),
@@ -195,8 +213,8 @@ private fun RecordingRipple(inputLevel: Float) {
             .fillMaxSize()
             .testTag("recording_ripple"),
     ) {
-        val buttonRadius = 62.dp.toPx()
-        val travel = (6.dp + 38.dp * visibleLevel).toPx()
+        val buttonRadius = buttonSize.toPx() / 2f
+        val travel = minOf((6.dp + 38.dp * visibleLevel).toPx(), size.minDimension / 2f - buttonRadius - 2.dp.toPx())
         val peakAlpha = 0.08f + 0.34f * visibleLevel
         val strokeWidth = (1.5.dp + 1.5.dp * visibleLevel).toPx()
         repeat(3) { index ->

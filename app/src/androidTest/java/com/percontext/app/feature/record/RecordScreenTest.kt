@@ -6,17 +6,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -27,6 +30,9 @@ import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.PendingSave
 import com.percontext.app.domain.recording.RecordingSession
 import com.percontext.app.ui.theme.PerContextTheme
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -180,6 +186,26 @@ class RecordScreenTest {
     }
 
     @Test
+    fun deletingARecordingExplainsWhatHappensToItsTranscriptAndExistingReviews() {
+        var dismissed = false
+        var deleted = false
+        composeRule.setContent {
+            PerContextTheme {
+                DeleteRecordingDialog(
+                    record = record(1),
+                    onConfirm = { deleted = true },
+                    onDismiss = { dismissed = true },
+                )
+            }
+        }
+        composeRule.onNodeWithText("录音和本地转写", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("来源关联", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("已有回顾的正文不会自动更改", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.runOnIdle { assertTrue(dismissed && !deleted) }
+    }
+
+    @Test
     fun onlyRecentRecordsOwnVerticalScrolling() {
         val records = (1..8).map { index ->
             VoiceRecord(
@@ -262,7 +288,43 @@ class RecordScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("原始录音 · 00:01 · 1.5 KB").assertIsDisplayed()
+        composeRule.onNodeWithText("时长 00:01").assertIsDisplayed()
+        composeRule.onNodeWithText("1.5 KB").assertIsDisplayed()
+    }
+
+    @Test
+    fun localDayHeadersSeparateRecordingsAcrossMidnightAndKeepSecondsVisible() {
+        val midnight = LocalDateTime.of(2026, 8, 31, 0, 0)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val records = listOf(
+            record(3).copy(createdAtMillis = midnight + 2_000L),
+            record(2).copy(createdAtMillis = midnight + 1_000L),
+            record(1).copy(createdAtMillis = midnight - 1_000L),
+        )
+        composeRule.setContent {
+            PerContextTheme {
+                RecordScreen(
+                    state = RecordUiState(records = records),
+                    snackbarHostState = SnackbarHostState(),
+                    onStartRecording = {},
+                    onStopRecording = {},
+                    onTogglePlayback = {},
+                    onSeekPlayback = { _, _ -> },
+                    onRequestTranscription = {},
+                    onRequestDelete = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("2026年8月31日").assertCountEquals(1)
+        composeRule.onNodeWithText("00:00:02").assertIsDisplayed()
+        val list = composeRule.onNodeWithTag("recent_records_list")
+        list.performScrollToNode(hasText("00:00:01"))
+        composeRule.onNodeWithText("00:00:01").assertIsDisplayed()
+        list.performScrollToNode(hasText("2026年8月30日"))
+        composeRule.onNodeWithText("2026年8月30日").assertIsDisplayed()
+        list.performScrollToNode(hasText("23:59:59"))
+        composeRule.onNodeWithText("23:59:59").assertIsDisplayed()
     }
 
     @Test
@@ -294,6 +356,7 @@ class RecordScreenTest {
     @Test
     fun successfulTranscriptOpensFromItsCardAndClosesBackToTimeline() {
         var transcriptionRequested = false
+        val opened = mutableListOf<String>()
         val transcript = "今天下午三点讨论本地语音转文字。"
         composeRule.setContent {
             PerContextTheme {
@@ -305,7 +368,10 @@ class RecordScreenTest {
                             ),
                         ),
                     ),
-                    loadTranscript = { transcript },
+                    loadTranscript = { id ->
+                        opened += id
+                        transcript
+                    },
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},
@@ -318,18 +384,19 @@ class RecordScreenTest {
         }
 
         composeRule.onNodeWithText(transcript).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("转写已完成")
-            .assertIsDisplayed()
-            .assertIsNotEnabled()
-
-        composeRule.onNodeWithTag("recording_card_record_1").performClick()
+        composeRule.onNodeWithContentDescription("转写录音").assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue(opened.isEmpty()) }
+        composeRule.onNodeWithText("查看转写").assertIsDisplayed().performClick()
 
         composeRule.onNodeWithText("转写内容").assertIsDisplayed()
         composeRule.onNodeWithText(transcript).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("关闭转写内容").performClick()
         composeRule.onNodeWithText(transcript).assertDoesNotExist()
         composeRule.onNodeWithTag("recording_card_record_1").assertIsDisplayed()
-        composeRule.runOnIdle { assertTrue(!transcriptionRequested) }
+        composeRule.runOnIdle {
+            assertTrue(!transcriptionRequested)
+            assertEquals(listOf("record_1"), opened)
+        }
     }
 
     @Test
@@ -431,53 +498,65 @@ class RecordScreenTest {
     }
 
     @Test
-    fun processingTranscriptUsesTheRecordTranscribeButtonAsItsOnlyStatus() {
+    fun queuedAndProcessingRecordingsShowTheirStateAndCancelById() {
+        var current by mutableStateOf(record(1).copy(transcriptStatus = TranscriptStatus.QUEUED))
+        val cancelled = mutableListOf<String>()
         composeRule.setContent {
             PerContextTheme {
                 RecordScreen(
-                    state = RecordUiState(
-                        records = listOf(
-                            record(1).copy(transcriptStatus = TranscriptStatus.PROCESSING),
-                        ),
-                    ),
+                    state = RecordUiState(records = listOf(current)),
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},
                     onTogglePlayback = {},
                     onSeekPlayback = { _, _ -> },
-                    onRequestTranscription = {},
+                    onRequestTranscription = { error("Running work cannot be requeued") },
+                    onCancelTranscription = { cancelled += it },
                     onRequestDelete = {},
                 )
             }
         }
 
-        composeRule.onNodeWithContentDescription("转写中").assertIsDisplayed()
+        composeRule.onNodeWithText("等待转写").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.runOnIdle {
+            current = record(2).copy(transcriptStatus = TranscriptStatus.PROCESSING)
+        }
+        composeRule.onNodeWithText("等待转写").assertDoesNotExist()
+        composeRule.onNodeWithText("正在转写").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("record_1", "record_2"), cancelled) }
     }
 
     @Test
-    fun failedTranscriptCanBeRetriedWithoutHidingRecordingMetadata() {
+    fun failedAndSilentRecordingsCanBeRetriedWithoutHidingRecordingMetadata() {
+        var current by mutableStateOf(record(1).copy(transcriptStatus = TranscriptStatus.FAILED))
+        val retried = mutableListOf<VoiceRecord>()
         composeRule.setContent {
             PerContextTheme {
                 RecordScreen(
-                    state = RecordUiState(
-                        records = listOf(
-                            record(1).copy(transcriptStatus = TranscriptStatus.FAILED),
-                        ),
-                    ),
+                    state = RecordUiState(records = listOf(current)),
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},
                     onTogglePlayback = {},
                     onSeekPlayback = { _, _ -> },
-                    onRequestTranscription = {},
+                    onRequestTranscription = { retried += it },
                     onRequestDelete = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("转写失败，录音已保留").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("转写录音").assertIsDisplayed()
-        composeRule.onNodeWithText("原始录音 · 00:01 · 大小未知").assertIsDisplayed()
+        composeRule.onNodeWithText("时长 00:01").assertIsDisplayed()
+        composeRule.onNodeWithText("大小未知").assertIsDisplayed()
+        composeRule.onNodeWithText("转写失败，录音已保留").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重试转写").performClick()
+        composeRule.runOnIdle {
+            current = record(2).copy(transcriptStatus = TranscriptStatus.NO_SPEECH)
+        }
+        composeRule.onNodeWithText("未识别到有效语音").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重试转写").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("record_1", "record_2"), retried.map { it.id }) }
     }
 
     @Test
@@ -499,7 +578,9 @@ class RecordScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("文件可能损坏 · 00:01 · 大小未知").assertIsDisplayed()
+        composeRule.onNodeWithText("文件可能损坏").assertIsDisplayed()
+        composeRule.onNodeWithText("时长 00:01").assertIsDisplayed()
+        composeRule.onNodeWithText("大小未知").assertIsDisplayed()
     }
 
     private fun record(index: Int) = VoiceRecord(

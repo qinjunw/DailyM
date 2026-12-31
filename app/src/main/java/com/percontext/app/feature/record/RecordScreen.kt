@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,9 +35,17 @@ import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.ui.component.DailyPageScaffold
 import com.percontext.app.domain.recording.RecordingSession
+import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
 import com.percontext.app.ui.theme.LocalColor
 import com.percontext.app.ui.theme.PerContextTheme
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val timelineDate = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
+private val timelineTime = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.CHINA)
 
 @Composable
 fun RecordRoute(
@@ -61,6 +70,7 @@ fun RecordRoute(
         onTogglePlayback = viewModel::togglePlayback,
         onSeekPlayback = viewModel::seekPlayback,
         onRequestTranscription = viewModel::requestTranscription,
+        onCancelTranscription = viewModel::cancelTranscription,
         onRequestDelete = { pendingDelete = it },
         onLoadMore = viewModel::loadMore,
         loadAudioSize = viewModel::audioSize,
@@ -95,8 +105,13 @@ fun RecordScreen(
     loadTranscript: suspend (String) -> String? = { null },
     onOpenSettings: () -> Unit = {},
     onRetrySave: (String) -> Unit = {},
+    onCancelTranscription: (String) -> Unit = {},
 ) {
     val recordsListState = rememberLazyListState()
+    val zone = ZoneId.systemDefault()
+    val recordsByDay = remember(state.records, zone) {
+        state.records.groupBy { Instant.ofEpochMilli(it.createdAtMillis).atZone(zone).toLocalDate() }
+    }
     val firstRecordId = state.records.firstOrNull()?.id
     var previousFirstRecordId by remember { mutableStateOf(firstRecordId) }
     var previousRecordCount by remember { mutableIntStateOf(state.totalCount) }
@@ -124,9 +139,10 @@ fun RecordScreen(
             RecordingHero(
                 session = state.recordingSession,
                 inputLevel = state.recordingInputLevel,
+                panelHeight = metrics.panelHeight,
                 onStartRecording = onStartRecording,
                 onStopRecording = onStopRecording,
-                modifier = Modifier.fillMaxWidth().heightIn(min = metrics.contentHeight)
+                modifier = Modifier.fillMaxWidth().heightIn(min = metrics.panelHeight)
                     .testTag("recording_controls"),
             )
         },
@@ -135,7 +151,7 @@ fun RecordScreen(
                 state = recordsListState,
                 modifier = modifier.testTag("recent_records_list"),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "recent_header") {
                     Row(
@@ -181,17 +197,35 @@ fun RecordScreen(
                 if (state.records.isEmpty() && state.pendingSaves.isEmpty()) {
                     item(key = "empty_timeline") { EmptyTimeline() }
                 } else {
-                    items(state.records, key = VoiceRecord::id) { record ->
-                        RecordingCard(
-                            record = record,
-                            playback = state.playback,
-                            loadAudioSize = loadAudioSize,
-                            onTogglePlayback = { onTogglePlayback(record) },
-                            onSeekPlayback = { onSeekPlayback(record.id, it) },
-                            onRequestTranscription = { onRequestTranscription(record) },
-                            onRequestDelete = { onRequestDelete(record) },
-                            onOpenTranscript = { openedTranscript = record },
-                        )
+                    recordsByDay.forEach { (day, records) ->
+                        item(key = "day_$day") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = day.format(timelineDate),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = LocalColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                HorizontalDivider(Modifier.weight(1f), color = HairlineColor)
+                            }
+                        }
+                        items(records, key = VoiceRecord::id) { record ->
+                            RecordingCard(
+                                record = record,
+                                time = Instant.ofEpochMilli(record.createdAtMillis).atZone(zone).format(timelineTime),
+                                playback = state.playback,
+                                loadAudioSize = loadAudioSize,
+                                onTogglePlayback = { onTogglePlayback(record) },
+                                onSeekPlayback = { onSeekPlayback(record.id, it) },
+                                onRequestTranscription = { onRequestTranscription(record) },
+                                onCancelTranscription = { onCancelTranscription(record.id) },
+                                onRequestDelete = { onRequestDelete(record) },
+                                onOpenTranscript = { openedTranscript = record },
+                            )
+                        }
                     }
                     if (state.records.size < state.totalCount) {
                         item(key = "more_records") {
