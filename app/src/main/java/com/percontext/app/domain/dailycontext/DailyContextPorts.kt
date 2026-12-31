@@ -1,37 +1,59 @@
 package com.percontext.app.domain.dailycontext
 
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 interface DailyContextRepository {
-    val contexts: Flow<List<DailyContext>>
-
     suspend fun find(dayKey: String): DailyContext?
 
-    suspend fun markQueued(dayKey: String, zoneId: String, updatedAtMillis: Long)
+    suspend fun findPrevious(dayKey: String): DailyContextRevision?
 
-    suspend fun markProcessing(
-        dayKey: String,
-        zoneId: String,
-        inputFingerprint: String,
-        updatedAtMillis: Long,
+    suspend fun markQueued(request: DailyContextRequest, updatedAtMillis: Long): Boolean
+
+    suspend fun markProcessing(request: DailyContextRequest, updatedAtMillis: Long): Boolean
+
+    suspend fun saveSuccessful(
+        request: DailyContextRequest,
+        context: DailyContext,
+        sources: List<DailyContextSource>,
     )
 
-    suspend fun saveSuccessful(context: DailyContext, sources: List<DailyContextSource>)
-
     suspend fun markFailed(
-        dayKey: String,
-        zoneId: String,
+        request: DailyContextRequest,
         failureCode: DailyContextFailureCode,
         updatedAtMillis: Long,
     )
 }
 
-interface DailyContextSourceRepository {
-    val transcribedRecords: Flow<List<TranscribedRecordStamp>>
+internal suspend fun DailyContextRepository.markCancelled(
+    request: DailyContextRequest,
+    cancellation: CancellationException,
+    clock: () -> Long,
+) {
+    try {
+        withContext(NonCancellable) {
+            markFailed(request, DailyContextFailureCode.CANCELLED, clock())
+        }
+    } catch (cleanupFailure: Throwable) {
+        if (cleanupFailure !== cancellation) cancellation.addSuppressed(cleanupFailure)
+    }
+}
 
+interface DailyContextSourceRepository {
     suspend fun findBetween(startMillis: Long, endExclusiveMillis: Long): List<DailyContextSource>
 }
 
+internal suspend fun DailyContextSourceRepository.orderedSources(
+    dayKey: String,
+    zoneId: String,
+): List<DailyContextSource> {
+    val range = localDayRange(dayKey, zoneId)
+    return findBetween(range.startMillis, range.endExclusiveMillis)
+        .sortedWith(compareBy({ it.recordedAtMillis }, { it.recordId }, { it.transcriptId }))
+        .mapIndexed { index, source -> source.copy(position = index) }
+}
+
 fun interface DailyContextScheduler {
-    suspend fun enqueue(dayKey: String, zoneId: String)
+    suspend fun enqueue(request: DailyContextRequest)
 }

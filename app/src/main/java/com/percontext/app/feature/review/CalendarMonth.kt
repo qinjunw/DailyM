@@ -1,5 +1,6 @@
 package com.percontext.app.feature.review
 
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -34,6 +35,11 @@ data class CalendarMonth(
                 CalendarDayCell(day = null, dayKey = null)
             }
         }
+    }
+
+    operator fun contains(dayKey: String): Boolean {
+        val date = LocalDate.parse(dayKey)
+        return date.year == year && date.monthValue == month + 1
     }
 
     fun shifted(delta: Int): CalendarMonth {

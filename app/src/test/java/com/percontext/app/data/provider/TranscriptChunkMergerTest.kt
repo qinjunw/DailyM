@@ -1,5 +1,6 @@
 package com.percontext.app.data.provider
 
+import com.percontext.app.domain.asr.NoSpeechRecognizedException
 import com.percontext.app.domain.asr.TranscriptResult
 import com.percontext.app.domain.asr.TranscriptSegment
 import org.junit.Assert.assertEquals
@@ -33,9 +34,24 @@ class TranscriptChunkMergerTest {
 
     @Test
     fun `all blank chunks fail instead of persisting an empty transcript`() {
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(NoSpeechRecognizedException::class.java) {
             mergeTranscriptChunks(listOf(transcript(text = "", language = null)))
         }
+    }
+
+    @Test
+    fun `punctuation alone is not speech`() {
+        assertThrows(NoSpeechRecognizedException::class.java) {
+            mergeTranscriptChunks(listOf(transcript(text = "。", language = "zh")))
+        }
+    }
+
+    @Test
+    fun `silent windows do not contribute text language or timestamps`() {
+        val silent = transcript(" …？！ ", "zh", listOf(TranscriptSegment(0L, 10L, "…")))
+        val spoken = transcript("OK!", "en", listOf(TranscriptSegment(20L, 30L, "OK")))
+
+        assertEquals(spoken, mergeTranscriptChunks(listOf(silent, spoken)))
     }
 
     private fun transcript(

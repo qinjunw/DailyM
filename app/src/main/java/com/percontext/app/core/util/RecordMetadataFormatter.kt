@@ -1,9 +1,9 @@
 package com.percontext.app.core.util
 
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.TimeZone
 
 fun formatFileSize(bytes: Long?): String {
     if (bytes == null || bytes < 0L) return "大小未知"
@@ -19,13 +19,14 @@ fun formatFileSize(bytes: Long?): String {
     return "${String.format(Locale.ROOT, pattern, value)} ${unit.second}"
 }
 
-fun formatRecordDate(
-    timestampMillis: Long,
-    timeZone: TimeZone = TimeZone.getDefault(),
-): String = SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE).run {
-    this.timeZone = timeZone
-    format(Date(timestampMillis))
-}
+private val recordTime = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.CHINA)
+private val recordDate = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm:ss", Locale.CHINA)
+
+fun formatRecordTime(timestampMillis: Long, zone: ZoneId): String =
+    Instant.ofEpochMilli(timestampMillis).atZone(zone).format(recordTime)
+
+fun formatRecordDate(timestampMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(timestampMillis).atZone(zone).format(recordDate)
 
 private const val KIBIBYTE = 1_024L
 private const val MEBIBYTE = KIBIBYTE * 1_024L

@@ -1,5 +1,12 @@
 package com.percontext.app.data.provider
 
+import com.percontext.app.domain.asr.SingleSessionAsrProvider
+import com.percontext.app.domain.asr.TranscriptResult
+import com.percontext.app.domain.recording.RecordingSession
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +23,35 @@ import java.security.MessageDigest
 class SenseVoiceModelInstallerTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `expired sessions verify and repair same length damage before reopening`() = runTest {
+        val root = temporaryFolder.newFolder("models")
+        val bundle = FakeModelBundle(VALID_FILES)
+        val directory = root.resolve(PACK.directoryName)
+        val store = SenseVoiceModelStore(directory, installer(root, bundle))
+        val opened = mutableListOf<String>()
+        val provider = SingleSessionAsrProvider(
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
+            idleScope = backgroundScope,
+            openSession = {
+                opened += store.requireReady().model.readText()
+                AutoCloseable {}
+            },
+        ) { _, acquire ->
+            acquire()
+            TranscriptResult("好", "zh", emptyList(), "test", "model")
+        }
+
+        provider.transcribe("first")
+        advanceTimeBy(10_001L)
+        directory.resolve(MODEL).writeBytes("modem".toByteArray())
+        provider.transcribe("after timeout")
+
+        assertEquals(listOf("model", "model"), opened)
+        assertEquals(2 * PACK.artifacts.size, bundle.openCount)
+    }
 
     @Test
     fun `matching installed pack is reused without reading bundle`() {

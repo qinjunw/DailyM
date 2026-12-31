@@ -9,7 +9,10 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import androidx.core.net.toUri
+import com.percontext.app.BuildConfig
 import java.io.FileDescriptor
+import java.io.FileInputStream
 
 @RequiresApi(Build.VERSION_CODES.Q)
 class MediaStoreAudioFileStore(
@@ -46,6 +49,23 @@ class MediaStoreAudioFileStore(
         )
     }
 
+    override fun publishOwnedRecording(recordId: String, audioLocation: String): Boolean {
+        val owned = ownedRecording(recordId, audioLocation) ?: return false
+        if ((directSize(owned.uri) ?: 0L) <= 0L) return false
+        if (owned.isPending) resolver.publishRecording(owned.uri)
+        return true
+    }
+
+    override fun openOwnedRecording(recordId: String, audioLocation: String): FileInputStream? {
+        val owned = ownedRecording(recordId, audioLocation) ?: return null
+        val descriptor = resolver.openFileDescriptor(owned.uri, "r") ?: return null
+        return ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+    }
+
+    private fun ownedRecording(recordId: String, audioLocation: String): OwnedRecordingLookup.Owned? =
+        (lookupOwnedRecording(audioLocation) as? OwnedRecordingLookup.Owned)
+            ?.takeIf { it.recordId == recordId && it.owner == BuildConfig.APPLICATION_ID }
+
     override fun deleteOwnedFile(audioLocation: String): Boolean =
         when (val lookup = lookupOwnedRecording(audioLocation)) {
             is OwnedRecordingLookup.Owned -> resolver.delete(lookup.uri, null, null) == 1
@@ -75,26 +95,27 @@ class MediaStoreAudioFileStore(
     }.getOrNull()
 
     private fun lookupOwnedRecording(audioLocation: String): OwnedRecordingLookup {
-        val uri = Uri.parse(audioLocation)
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT ||
-            uri.authority != MediaStore.AUTHORITY ||
-            !uri.toString().startsWith("$collection/") ||
-            runCatching { ContentUris.parseId(uri) }.isFailure
-        ) {
+        val uri = audioLocation.toUri()
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return OwnedRecordingLookup.Rejected
+        if (id < 0 || uri != ContentUris.withAppendedId(collection, id)) {
             return OwnedRecordingLookup.Rejected
         }
-        val queryArguments = Bundle().apply {
-            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+        val projection = arrayOf(
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+        )
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val arguments = Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            }
+            resolver.query(uri, projection, arguments, null)
+        } else {
+            @Suppress("DEPRECATION")
+            resolver.query(MediaStore.setIncludePending(uri), projection, null, null, null)
         }
-        return resolver.query(
-            uri,
-            arrayOf(
-                MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.RELATIVE_PATH,
-            ),
-            queryArguments,
-            null,
-        )?.use { cursor ->
+        return result?.use { cursor ->
             if (!cursor.moveToFirst()) return@use OwnedRecordingLookup.Missing
             val displayName = cursor.getString(0)
             val relativePath = cursor.getString(1).trimEnd('/')
@@ -104,7 +125,7 @@ class MediaStoreAudioFileStore(
                 recordId.matches(SAFE_RECORD_ID) &&
                 relativePath == RECORDINGS_RELATIVE_DIRECTORY
             ) {
-                OwnedRecordingLookup.Owned(uri)
+                OwnedRecordingLookup.Owned(uri, recordId, cursor.getInt(2) != 0, cursor.getString(3))
             } else {
                 OwnedRecordingLookup.Rejected
             }
@@ -112,8 +133,19 @@ class MediaStoreAudioFileStore(
     }
 }
 
+@RequiresApi(Build.VERSION_CODES.Q)
+private fun ContentResolver.publishRecording(uri: Uri) {
+    val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+    check(update(uri, values, null, null) == 1) { "Cannot publish pending recording" }
+}
+
 private sealed interface OwnedRecordingLookup {
-    data class Owned(val uri: Uri) : OwnedRecordingLookup
+    data class Owned(
+        val uri: Uri,
+        val recordId: String,
+        val isPending: Boolean,
+        val owner: String?,
+    ) : OwnedRecordingLookup
 
     data object Missing : OwnedRecordingLookup
 
@@ -136,10 +168,7 @@ private class MediaStorePendingAudioRecording(
     override fun publish() {
         closeDescriptor()
         if (published) return
-        val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-        check(resolver.update(uri, values, null, null) == 1) {
-            "Cannot publish pending recording"
-        }
+        resolver.publishRecording(uri)
         published = true
     }
 

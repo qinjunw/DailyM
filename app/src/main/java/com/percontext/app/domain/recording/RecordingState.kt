@@ -27,6 +27,8 @@ sealed interface RecordingEvent {
 
     data object Stored : RecordingEvent
 
+    data object SavePending : RecordingEvent
+
     data class Failed(
         val reason: String,
     ) : RecordingEvent
@@ -45,10 +47,12 @@ class RecordingStateMachine {
         event is RecordingEvent.Started && current == RecordingSession.Starting -> {
             RecordingSession.Recording(event.startedAtMillis)
         }
-        event == RecordingEvent.StopRequested && current is RecordingSession.Recording -> {
+        event == RecordingEvent.StopRequested &&
+            (current is RecordingSession.Recording || current == RecordingSession.Starting) -> {
             RecordingSession.Stopping
         }
-        event == RecordingEvent.Stored && current == RecordingSession.Stopping -> RecordingSession.Idle
+        (event == RecordingEvent.Stored || event == RecordingEvent.SavePending) &&
+            current == RecordingSession.Stopping -> RecordingSession.Idle
         else -> current
     }
 }

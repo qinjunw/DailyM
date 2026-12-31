@@ -1,16 +1,28 @@
 package com.percontext.app.feature.review
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
@@ -18,11 +30,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -32,12 +44,26 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
 import com.percontext.app.domain.appearance.AppTheme
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
+import com.percontext.app.domain.dailycontext.DailyContextFailureCode
+import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextRevision
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
+import com.percontext.app.domain.dailycontext.localDayRange
+import com.percontext.app.domain.dailycontext.revision
+import com.percontext.app.domain.llm.LlmSettings
+import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
+import com.percontext.app.feature.app.LayoutFixture
+import com.percontext.app.feature.record.RecordViewModel
 import com.percontext.app.ui.theme.PerContextTheme
+import java.io.File
 import java.util.Calendar
 import kotlin.math.max
 import kotlin.math.min
@@ -51,15 +77,24 @@ class ReviewScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun selectedDayOpensReadOnlyRecordingStatuses() {
+    fun selectedDayPlaysTranscribesAndOpensTextWithoutSendingAReview() {
+        val events = mutableListOf<String>()
+        val actions = DayRecordingActions(
+            toggle = {
+                events += "play:$it"
+                true
+            },
+            transcribe = { id, _ -> events += "transcribe:$id" },
+            transcript = { "当天原文 $it" },
+        )
         val recordings = listOf(
-            ReviewRecordingSummary(
+            RecordingSummary(
                 recordId = "record_2",
                 recordedAtMillis = 1_777_777_002_000L,
                 durationMillis = 120_000L,
                 transcriptStatus = TranscriptStatus.NOT_REQUESTED,
             ),
-            ReviewRecordingSummary(
+            RecordingSummary(
                 recordId = "record_1",
                 recordedAtMillis = 1_777_777_001_000L,
                 durationMillis = 60_000L,
@@ -70,11 +105,12 @@ class ReviewScreenTest {
             PerContextTheme {
                 ReviewScreen(
                     state = reviewState(recordings),
+                    recordingActions = actions,
                     snackbarHostState = SnackbarHostState(),
                     onPreviousMonth = {},
                     onNextMonth = {},
                     onSelectDay = {},
-                    onRequestDailyContext = {},
+                    onRequestDailyContext = { events += "send" },
                     onOpenSettings = {},
                 )
             }
@@ -85,10 +121,66 @@ class ReviewScreenTest {
         composeRule.onNodeWithTag("day_recordings_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("已转写").assertIsDisplayed()
         composeRule.onNodeWithText("未转写").assertIsDisplayed()
-        composeRule.onNodeWithTag("day_recording_record_1").assert(!hasClickAction())
+        composeRule.onNodeWithTag("day_play_record_2").performClick()
+        composeRule.onNodeWithText("转写").performClick()
+        composeRule.onNodeWithText("查看转写").performClick()
+        composeRule.onNodeWithText("当天原文 record_1").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("关闭转写内容").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("play:record_2", "transcribe:record_2"), events) }
 
         composeRule.onNodeWithContentDescription("关闭当天录音").performClick()
         composeRule.onNodeWithTag("day_recordings_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun untranscribedRecordingsOfferRetryAndCancellationBeforeSetupOrGeneration() {
+        val events = mutableListOf<String>()
+        val pending = RecordingSummary("a", 1_777_777_002_000L, 120_000L, TranscriptStatus.NO_SPEECH)
+        val state = mutableStateOf(reviewState(listOf(pending)).copy(providerSettings = LlmSettings()))
+        val actions = DayRecordingActions(
+            transcribe = { id, _ -> events += "retry:$id" },
+            cancel = { events += "cancel:$it" },
+        )
+        composeRule.setContent {
+            PerContextTheme {
+                ReviewScreen(
+                    state = state.value,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDay = {},
+                    onRequestDailyContext = { events += "generate" },
+                    onOpenSettings = { events += "settings" },
+                    recordingActions = actions,
+                    onOpenRecorder = { events += "record" },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("选择录音转写").performScrollTo().performClick()
+        composeRule.onNodeWithText("未识别到有效语音").assertIsDisplayed()
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.runOnIdle {
+            state.value = reviewState(listOf(pending.copy(transcriptStatus = TranscriptStatus.QUEUED)))
+        }
+        composeRule.onNodeWithText("等待转写").assertIsDisplayed()
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.onNodeWithContentDescription("关闭当天录音").performClick()
+        val partial = reviewState(
+            listOf(pending, pending.copy(recordId = "b", transcriptStatus = TranscriptStatus.SUCCEEDED)),
+        )
+        composeRule.runOnIdle { state.value = partial.copy(providerSettings = LlmSettings()) }
+        composeRule.onNodeWithText("设置模型服务").performScrollTo().performClick()
+        composeRule.runOnIdle { state.value = partial }
+        composeRule.onNodeWithText("2 段录音 · 生成时发送 1 条转写").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("生成回顾").performScrollTo().performClick()
+        composeRule.runOnIdle { state.value = reviewState(emptyList()) }
+        composeRule.onNodeWithText("这一天没有录音").performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle { state.value = state.value.copy(todayDayKey = state.value.selectedDayKey) }
+        composeRule.onNodeWithText("去记录").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("retry:a", "cancel:a", "settings", "generate", "record"), events)
+        }
     }
 
     @Test
@@ -179,7 +271,7 @@ class ReviewScreenTest {
                 PerContextTheme(theme = AppTheme.SEA_SALT, darkTheme = true) {
                     Box(Modifier.width(360.dp).height(480.dp)) {
                         ReviewScreen(
-                            state = reviewState(emptyList()).copy(selectedTranscriptCount = 1),
+                            state = reviewState(listOf(transcribed)),
                             snackbarHostState = SnackbarHostState(),
                             onPreviousMonth = {},
                             onNextMonth = {},
@@ -199,13 +291,13 @@ class ReviewScreenTest {
     }
 
     @Test
-    fun selectedDayUsesTheCompactReviewActionWithoutExplanatoryCopy() {
+    fun selectedDayShowsTheNumberOfSourcesWithoutLongExplanatoryCopy() {
         composeRule.setContent {
             PerContextTheme {
                 ReviewScreen(
                     state = reviewState(
                         listOf(
-                            ReviewRecordingSummary(
+                            RecordingSummary(
                                 recordId = "record_1",
                                 recordedAtMillis = 1_777_777_001_000L,
                                 durationMillis = 60_000L,
@@ -224,6 +316,7 @@ class ReviewScreenTest {
         }
 
         composeRule.onNodeWithText("生成回顾").assertIsDisplayed()
+        composeRule.onNodeWithText("1 段录音 · 生成时发送 1 条转写").assertIsDisplayed()
         composeRule.onNodeWithText("把当天转写整理成一份可回看的结构化摘要。")
             .assertDoesNotExist()
         composeRule.onNodeWithText("将当天转写发送至你配置的模型服务")
@@ -248,6 +341,9 @@ class ReviewScreenTest {
 
         composeRule.onNodeWithTag("review_context_preview").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("daily_context_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("上一版").assertDoesNotExist()
+        composeRule.onNodeWithText("复制全文").assertIsDisplayed()
+        composeRule.onNodeWithText("另存 Markdown").assertIsDisplayed()
         composeRule.onNodeWithTag("daily_context_dialog_content").assert(hasScrollAction())
         composeRule.onNode(
             hasText("第一段。\n\n第二段。") and
@@ -260,8 +356,221 @@ class ReviewScreenTest {
     }
 
     @Test
-    fun changedContextInputRequiresBackupConfirmationBeforeRegeneration() {
-        var confirmed = false
+    fun routeCopiesTheCompletePreviousReviewAndWritesItToTheChosenMarkdownDocument() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val output = File.createTempFile("review", ".md", context.cacheDir)
+        val store = ViewModelStore()
+        val registry = object : ActivityResultRegistry(), ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry get() = this
+            var launched: Intent? = null
+
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                launched = contract.createIntent(context, input)
+                dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(output)))
+            }
+        }
+        val day = "2026-08-31"
+        val previous = requireNotNull(successfulContext().copy(dayKey = day).revision())
+        val fixture = LayoutFixture(withContext = true)
+        lateinit var recordViewModel: RecordViewModel
+        val gateway = object : ReviewFeatureGateway by fixture {
+            override suspend fun previousDailyContext(dayKey: String) = previous
+        }
+        lateinit var viewModel: ReviewViewModel
+        var copied: String? = null
+        try {
+            composeRule.runOnUiThread {
+                viewModel = ReviewViewModel(gateway) {
+                    ReviewTimeSnapshot(localDayRange(day, "Asia/Hong_Kong").startMillis, "Asia/Hong_Kong")
+                }
+                store.put("review", viewModel)
+                recordViewModel = RecordViewModel(fixture, fixture)
+                store.put("record", recordViewModel)
+            }
+            composeRule.setContent {
+                val original = LocalClipboard.current
+                val clipboard = remember(original) {
+                    object : Clipboard by original {
+                        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                            copied = clipEntry?.clipData?.getItemAt(0)?.text?.toString()
+                        }
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides registry,
+                    LocalClipboard provides clipboard,
+                ) {
+                    PerContextTheme { ReviewRoute(viewModel, recordViewModel, onOpenSettings = {}, onOpenRecorder = {}) }
+                }
+            }
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodesWithTag("review_context_preview").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("review_context_preview").performScrollTo().performClick()
+            composeRule.onNodeWithText("上一版").performClick()
+            composeRule.onNodeWithText("复制全文").performClick()
+            composeRule.runOnIdle {
+                assertTrue(copied.orEmpty().contains(previous.content.title))
+                assertTrue(copied.orEmpty().contains("主题 29"))
+            }
+            composeRule.onNodeWithText("另存 Markdown").performClick()
+            composeRule.runOnIdle {
+                assertEquals(Intent.ACTION_CREATE_DOCUMENT, registry.launched?.action)
+                assertEquals("text/markdown", registry.launched?.type)
+                assertTrue(registry.launched?.getStringExtra(Intent.EXTRA_TITLE)?.endsWith(".md") == true)
+            }
+            composeRule.waitUntil(5_000L) { output.readText().contains("- 主题 29") }
+            assertTrue(output.readText().startsWith("# ${previous.content.title}"))
+        } finally {
+            composeRule.runOnUiThread { store.clear() }
+            output.delete()
+        }
+    }
+
+    @Test
+    fun selectedRevisionControlsTheDisplayedContentCopyAndMarkdownExport() {
+        val current = successfulContext()
+        val latest = requireNotNull(current.revision())
+        val previous = latest.copy(
+            generatedAtMillis = 0L,
+            zoneId = "UTC",
+            model = "previous-model",
+            content = latest.content.copy(title = "原稿", summary = "上一版的摘要"),
+        )
+        var loadedDay: String? = null
+        var copied: DailyContextRevision? = null
+        var exported: DailyContextRevision? = null
+        composeRule.setContent {
+            PerContextTheme {
+                ReviewScreen(
+                    state = reviewState(emptyList()).copy(selectedContext = current),
+                    snackbarHostState = SnackbarHostState(),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDay = {},
+                    onRequestDailyContext = {},
+                    onOpenSettings = {},
+                    previousDailyContext = { day ->
+                        loadedDay = day
+                        previous
+                    },
+                    onCopy = { copied = it },
+                    onSaveMarkdown = { exported = it },
+                )
+            }
+        }
+        composeRule.runOnIdle { assertEquals(null, loadedDay) }
+        composeRule.onNodeWithTag("review_context_preview").performScrollTo().performClick()
+        composeRule.onNodeWithText("上一版").performClick()
+        composeRule.onNodeWithText("原稿").assertIsDisplayed()
+        composeRule.onNodeWithText("previous-model", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("上一版的摘要").assertIsDisplayed()
+        composeRule.onNodeWithText("复制全文").performClick()
+        composeRule.onNodeWithText("另存 Markdown").performClick()
+        composeRule.runOnIdle {
+            assertEquals(current.dayKey, loadedDay)
+            assertEquals(previous, copied)
+            assertEquals(previous, exported)
+        }
+
+        composeRule.onNodeWithText("当前版").performClick()
+        composeRule.onNodeWithText("原稿").assertDoesNotExist()
+        composeRule.onNodeWithText("复制全文").performClick()
+        composeRule.onNodeWithText("另存 Markdown").performClick()
+        composeRule.runOnIdle {
+            assertEquals(latest, copied)
+            assertEquals(latest, exported)
+        }
+    }
+
+    @Test
+    fun waitingCanBeCancelledBeforeFirstGenerationOrRefreshButNotAfterProcessingStarts() {
+        val queued = successfulContext().copy(status = DailyContextStatus.QUEUED, requestId = "waiting")
+        val context = mutableStateOf(queued.copy(content = null, structuredJson = null))
+        var cancellations = 0
+        composeRule.setContent {
+            PerContextTheme {
+                ReviewScreen(
+                    state = reviewState(listOf(transcribed)).copy(selectedContext = context.value),
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDay = {},
+                    onRequestDailyContext = { error("must not send") },
+                    onCancelWaiting = { cancellations++ },
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("取消等待").performScrollTo().performClick()
+        composeRule.runOnIdle { context.value = queued }
+        composeRule.onNodeWithText("取消等待").performScrollTo().performClick()
+        composeRule.onNodeWithText("删除前的回顾").performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(2, cancellations)
+            context.value = queued.copy(status = DailyContextStatus.PROCESSING)
+        }
+        composeRule.onNodeWithText("取消等待").assertDoesNotExist()
+        composeRule.runOnIdle {
+            context.value = queued.copy(
+                status = DailyContextStatus.FAILED,
+                requestId = null,
+                failureCode = DailyContextFailureCode.CANCELLED,
+            )
+        }
+        composeRule.onNodeWithText("已取消", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("刷新回顾").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun changesBeforeDeliveryExplainWhyNothingWasSentAndOfferConfirmation() {
+        val original = successfulContext().copy(
+            status = DailyContextStatus.FAILED,
+            failureCode = DailyContextFailureCode.PROVIDER_CHANGED,
+        )
+        val context = mutableStateOf(original)
+        var requests = 0
+        composeRule.setContent {
+            PerContextTheme {
+                ReviewScreen(
+                    state = reviewState(listOf(transcribed)).copy(selectedContext = context.value),
+                    snackbarHostState = SnackbarHostState(),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDay = {},
+                    onRequestDailyContext = { requests++ },
+                    onOpenSettings = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("模型服务或模型已变化，本次未发送。已保留上次回顾。")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("删除前的回顾").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重新确认发送范围").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, requests)
+            context.value = original.copy(
+                content = null,
+                structuredJson = null,
+                failureCode = DailyContextFailureCode.SOURCES_CHANGED,
+            )
+        }
+
+        composeRule.onNodeWithText("转写已变化，本次未发送。").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重新确认发送范围").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(2, requests) }
+    }
+
+    @Test
+    fun changedInputExplainsWhichRevisionsRemainAfterRegeneration() {
+        val scope = DailyContextScope("2026-08-27", "Asia/Hong_Kong", "input", "provider")
+        var confirmed: DailyContextScope? = null
         composeRule.setContent {
             PerContextTheme {
                 ReviewScreen(
@@ -271,8 +580,10 @@ class ReviewScreenTest {
                     onNextMonth = {},
                     onSelectDay = {},
                     onRequestDailyContext = {},
-                    showRegenerationConfirmation = true,
-                    onConfirmRegeneration = { confirmed = true },
+                    regenerationConfirmation = ConfirmationRequired(
+                        scope, 2, "自定义服务", "https://example.org/v1", "test-model", true,
+                    ),
+                    onConfirmRegeneration = { confirmed = it },
                     onDismissRegenerationConfirmation = {},
                     onOpenSettings = {},
                 )
@@ -280,11 +591,17 @@ class ReviewScreenTest {
         }
 
         composeRule.onNodeWithText("重新生成回顾？").assertIsDisplayed()
+        composeRule.onNodeWithText("2 条转写", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("https://example.org/v1", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("test-model", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("每个日期只保留最近两版", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("确认并重新生成").performClick()
-        composeRule.runOnIdle { assertTrue(confirmed) }
+        composeRule.runOnIdle { assertTrue(confirmed == scope) }
     }
 
-    private fun reviewState(recordings: List<ReviewRecordingSummary>): ReviewUiState {
+    private val transcribed = RecordingSummary("a", 1_777_777_002_000L, 30_000L, TranscriptStatus.SUCCEEDED)
+
+    private fun reviewState(recordings: List<RecordingSummary>): ReviewUiState {
         val month = CalendarMonth(2026, Calendar.AUGUST)
         return ReviewUiState(
             month = month,
@@ -292,13 +609,11 @@ class ReviewScreenTest {
                 ReviewCalendarDay(
                     cell = cell,
                     recordingCount = if (cell.day == 27) recordings.size else 0,
-                    context = null,
+                    hasContext = false,
                 )
             },
             selectedDayKey = "2026-08-27",
-            selectedTranscriptCount = recordings.count {
-                it.transcriptStatus == TranscriptStatus.SUCCEEDED
-            },
+            providerSettings = LlmSettings(hasApiKey = true),
             selectedRecordings = recordings,
             selectedContext = null,
             todayDayKey = "2026-08-28",

@@ -1,6 +1,6 @@
 package com.percontext.app.core.util
 
-import java.util.TimeZone
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -15,10 +15,9 @@ class RecordMetadataFormatterTest {
     }
 
     @Test
-    fun `formats record date to minute without seconds`() {
-        assertEquals(
-            "1970年1月1日 00:00",
-            formatRecordDate(0L, TimeZone.getTimeZone("UTC")),
-        )
+    fun `details distinguish two recordings in the same minute`() {
+        val zone = ZoneId.of("UTC")
+        assertEquals("1970年1月1日 00:00:43", formatRecordDate(43_000L, zone))
+        assertEquals("1970年1月1日 00:00:58", formatRecordDate(58_000L, zone))
     }
 }

@@ -1,6 +1,7 @@
 package com.percontext.app.data.file
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -8,7 +9,10 @@ import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.UUID
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -16,6 +20,80 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MediaStoreAudioFileStoreTest {
+    @Test
+    fun copiesOwnedPendingAudioToAnEmptyDocumentWithoutPublishingOrOverwriting() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val store = MediaStoreAudioFileStore(resolver)
+        val source = store.createPendingRecording("record_${UUID.randomUUID()}")
+        val bytes = byteArrayOf(1, 3, 5, 7)
+        try {
+            ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(source.fileDescriptor)).use {
+                it.write(bytes)
+            }
+            val destination = store.createPendingRecording("record_${UUID.randomUUID()}")
+            try {
+                val location = source.audioLocation
+                assertNull(store.openOwnedRecording("record_other", location))
+                assertNull(store.openOwnedRecording(source.recordId, "$location?other=1"))
+                store.openOwnedRecording(source.recordId, location)!!.use { input ->
+                    assertNull(resolver.openRecordingCopy("file:///invalid", input))
+                    assertNull(resolver.openRecordingCopy(location, input))
+                    resolver.openRecordingCopy(destination.audioLocation, input)!!.use { input.copyTo(it) }
+                    assertNull(resolver.openRecordingCopy(destination.audioLocation, input))
+                }
+                for (target in listOf(source, destination)) {
+                    val read = store.openOwnedRecording(target.recordId, target.audioLocation)!!.use { it.readBytes() }
+                    assertArrayEquals(bytes, read)
+                }
+                @Suppress("DEPRECATION")
+                val uri = MediaStore.setIncludePending(Uri.parse(location))
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_PENDING), null, null, null)!!.use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(1, it.getInt(0))
+                }
+                assertTrue(store.publishOwnedRecording(source.recordId, location))
+                assertArrayEquals(bytes, store.openOwnedRecording(source.recordId, location)!!.use { it.readBytes() })
+            } finally {
+                destination.discard()
+            }
+        } finally {
+            source.discard()
+        }
+    }
+
+    @Test
+    fun retryPublishesOnlyTheOriginalPendingRowAndAcceptsAnAlreadyPublishedRow() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = MediaStoreAudioFileStore(context.contentResolver)
+        val recordId = "record_${UUID.randomUUID()}"
+        val pending = store.createPendingRecording(recordId)
+        val location = pending.audioLocation
+        try {
+            val duplicate = ParcelFileDescriptor.dup(pending.fileDescriptor)
+            ParcelFileDescriptor.AutoCloseOutputStream(duplicate).use { it.write(byteArrayOf(1, 2, 3)) }
+            assertFalse(store.publishOwnedRecording("record_other", location))
+            assertFalse(store.publishOwnedRecording(recordId, "$location?other=1"))
+            assertTrue(store.publishOwnedRecording(recordId, location))
+            assertTrue(store.publishOwnedRecording(recordId, location))
+            assertEquals(3L, store.sizeOfOwnedFile(location))
+            context.contentResolver.query(
+                android.net.Uri.parse(location),
+                arrayOf(MediaStore.MediaColumns.IS_PENDING),
+                null,
+                null,
+                null,
+            )!!.use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+            }
+        } finally {
+            pending.discard()
+        }
+        assertFalse(store.publishOwnedRecording(recordId, location))
+    }
+
     @Test
     fun pendingRecordingPublishesInsidePerContextDownloadsDirectory() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)

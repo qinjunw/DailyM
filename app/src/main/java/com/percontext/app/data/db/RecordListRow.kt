@@ -4,5 +4,12 @@ import androidx.room3.Embedded
 
 data class RecordListRow(
     @Embedded val record: RecordEntity,
-    val transcriptText: String?,
+    val totalCount: Int,
+)
+
+data class RecordSummaryRow(
+    val id: String,
+    val createdAtMillis: Long,
+    val durationMillis: Long,
+    val transcriptStatus: String,
 )

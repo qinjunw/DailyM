@@ -37,22 +37,89 @@ class TranscriptDaoTest {
     fun queueRequestUsesAtomicStatusTransition() = runTest {
         recordDao.insert(record())
 
-        assertEquals(1, transcriptDao.queueIfRequestable("record_1"))
-        assertEquals(0, transcriptDao.queueIfRequestable("record_1"))
+        assertEquals(1, transcriptDao.queueIfRequestable("record_1", "first"))
+        assertEquals(0, transcriptDao.queueIfRequestable("record_1", "second"))
         assertEquals("QUEUED", recordDao.findById("record_1")?.transcriptStatus)
+        assertEquals("first", recordDao.findById("record_1")?.transcriptionRequestId)
+    }
+
+    @Test
+    fun cancelledWorkerCannotFinishOrCancelItsReplacement() = runTest {
+        recordDao.insert(record().copy(transcriptStatus = "QUEUED"))
+        assertEquals(1, transcriptDao.updateStatus("record_1", null, "PROCESSING"))
+        assertEquals(1, transcriptDao.cancelIfActive("record_1"))
+        assertEquals(1, transcriptDao.queueIfRequestable("record_1", "first"))
+        assertEquals(0, transcriptDao.updateStatus("record_1", null, "NOT_REQUESTED"))
+        assertEquals(1, transcriptDao.updateStatus("record_1", "first", "PROCESSING"))
+        assertEquals(1, transcriptDao.cancelIfActive("record_1"))
+        assertEquals(1, transcriptDao.queueIfRequestable("record_1", "retry"))
+        assertEquals(0, transcriptDao.updateStatus("record_1", "first", "NOT_REQUESTED"))
+        assertEquals(0, transcriptDao.updateStatus("record_1", "first", "FAILED"))
+        transcriptDao.saveOrRepairSuccessfulTranscript("first", transcript("旧结果"), emptyList())
+        assertEquals(null, transcriptDao.findByRecordId("record_1"))
+        assertEquals("retry", recordDao.findById("record_1")?.transcriptionRequestId)
+        assertEquals("QUEUED", recordDao.findById("record_1")?.transcriptStatus)
+
+        assertEquals(1, transcriptDao.updateStatus("record_1", "retry", "PROCESSING"))
+        assertEquals(1, transcriptDao.updateStatus("record_1", "retry", "QUEUED"))
+        assertEquals("retry", recordDao.findById("record_1")?.transcriptionRequestId)
+        assertEquals(1, transcriptDao.updateStatus("record_1", "retry", "PROCESSING"))
+        transcriptDao.saveOrRepairSuccessfulTranscript("retry", transcript("新结果"), emptyList())
+        assertEquals(0, transcriptDao.updateStatus("record_1", "retry", "NOT_REQUESTED"))
+        assertEquals(0, transcriptDao.cancelIfActive("record_1"))
+        assertEquals("新结果", transcriptDao.findByRecordId("record_1")?.rawText)
+        assertEquals("SUCCEEDED", recordDao.findById("record_1")?.transcriptStatus)
+    }
+
+    @Test
+    fun retryRepairsOnlyInvalidTextAndPreservesDailyContextReference() = runTest {
+        recordDao.insert(record().copy(transcriptStatus = "NO_SPEECH"))
+        val legacy = transcript("。").copy(id = "legacy_id")
+        transcriptDao.insertTranscript(legacy)
+        transcriptDao.insertSegments(listOf(segment("old", "。").copy(transcriptId = legacy.id)))
+        val contexts = database.dailyContextDao()
+        val day = "2026-08-27"
+        contexts.insertIfAbsent(
+            DailyContextEntity(
+                dayKey = day, zoneId = "Asia/Hong_Kong", title = "当天", summary = "旧摘要",
+                structuredJson = "{}", schemaVersion = "daily_context.v1", providerId = null,
+                model = null, status = "SUCCEEDED", inputFingerprint = "original",
+                generatedAtMillis = 5L, updatedAtMillis = 5L, failureCode = null,
+            ),
+        )
+        contexts.insertSources(listOf(DailyContextSourceEntity(day, "record_1", legacy.id, 0, 1L)))
+
+        assertEquals(1, transcriptDao.queueIfRequestable("record_1", "first"))
+        assertEquals(1, transcriptDao.updateStatus("record_1", "first", "NO_SPEECH"))
+        assertEquals(legacy, transcriptDao.findByRecordId("record_1"))
+        assertEquals(1, transcriptDao.queueIfRequestable("record_1", "retry"))
+        assertEquals(1, transcriptDao.updateStatus("record_1", "retry", "PROCESSING"))
+        transcriptDao.saveOrRepairSuccessfulTranscript(
+            requestId = "retry",
+            transcript = transcript("好").copy(createdAtMillis = 25L, updatedAtMillis = 25L),
+            segments = listOf(segment("new", "好")),
+        )
+
+        assertEquals(legacy.copy(rawText = "好", updatedAtMillis = 25L), transcriptDao.findByRecordId("record_1"))
+        assertEquals(listOf("好"), transcriptDao.findSegments(legacy.id).map { it.text })
+        assertEquals(1, contexts.find(day)?.sourceCount)
+        assertEquals("旧摘要", contexts.findEntity(day)?.summary)
     }
 
     @Test
     fun successfulTranscriptIsSavedOnceAndRemainsImmutable() = runTest {
         recordDao.insert(record())
-        assertEquals(1, transcriptDao.updateStatus("record_1", "PROCESSING"))
+        assertEquals(1, transcriptDao.queueIfRequestable("record_1", "first"))
+        assertEquals(1, transcriptDao.updateStatus("record_1", "first", "PROCESSING"))
         val transcript = transcript(text = "第一版")
-        transcriptDao.saveSuccessfulTranscriptIfAbsent(
+        transcriptDao.saveOrRepairSuccessfulTranscript(
+            requestId = "first",
             transcript = transcript,
             segments = listOf(segment(id = "old_0", text = "旧")),
         )
 
-        transcriptDao.saveSuccessfulTranscriptIfAbsent(
+        transcriptDao.saveOrRepairSuccessfulTranscript(
+            requestId = "first",
             transcript = transcript.copy(
                 id = "replacement_transcript",
                 rawText = "第二版",
@@ -65,7 +132,7 @@ class TranscriptDaoTest {
         )
 
         assertEquals("SUCCEEDED", recordDao.findById("record_1")?.transcriptStatus)
-        assertEquals(0, transcriptDao.queueIfRequestable("record_1"))
+        assertEquals(0, transcriptDao.queueIfRequestable("record_1", "retry"))
         assertEquals("transcript_record_1", transcriptDao.findByRecordId("record_1")?.id)
         assertEquals("第一版", transcriptDao.findByRecordId("record_1")?.rawText)
         assertEquals("zh", transcriptDao.findByRecordId("record_1")?.language)

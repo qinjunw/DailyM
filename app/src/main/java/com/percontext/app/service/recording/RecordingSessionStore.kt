@@ -15,11 +15,14 @@ class RecordingSessionStore {
     val session: StateFlow<RecordingSession> = mutableSession.asStateFlow()
     val inputLevel: StateFlow<Float> = mutableInputLevel.asStateFlow()
 
-    fun dispatch(event: RecordingEvent) = synchronized(this) {
-        mutableSession.value = stateMachine.reduce(mutableSession.value, event)
+    fun dispatch(event: RecordingEvent): Boolean = synchronized(this) {
+        val next = stateMachine.reduce(mutableSession.value, event)
+        if (next == mutableSession.value) return@synchronized false
+        mutableSession.value = next
         if (mutableSession.value !is RecordingSession.Recording) {
             mutableInputLevel.value = 0f
         }
+        true
     }
 
     fun updateInputLevel(level: Float) = synchronized(this) {

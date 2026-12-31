@@ -6,26 +6,27 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.await
-import com.percontext.app.domain.asr.TranscriptionCanceller
+import com.percontext.app.domain.asr.TranscriptionRequest
 import com.percontext.app.domain.asr.TranscriptionScheduler
 
 class WorkManagerTranscriptionScheduler(
     context: Context,
-) : TranscriptionScheduler, TranscriptionCanceller {
+) : TranscriptionScheduler {
     private val workManager = WorkManager.getInstance(context.applicationContext)
 
-    override suspend fun enqueue(recordId: String) {
-        val request = OneTimeWorkRequestBuilder<LocalTranscriptionWorker>()
+    override suspend fun enqueue(request: TranscriptionRequest) {
+        val work = OneTimeWorkRequestBuilder<LocalTranscriptionWorker>()
             .setInputData(
                 Data.Builder()
-                    .putString(LocalTranscriptionWorker.RECORD_ID_KEY, recordId)
+                    .putString(LocalTranscriptionWorker.RECORD_ID_KEY, request.recordId)
+                    .putString(LocalTranscriptionWorker.REQUEST_ID_KEY, request.requestId)
                     .build(),
             )
             .build()
         workManager.enqueueUniqueWork(
-            transcriptionWorkName(recordId),
+            transcriptionWorkName(request.recordId),
             TRANSCRIPTION_WORK_POLICY,
-            request,
+            work,
         ).await()
     }
 

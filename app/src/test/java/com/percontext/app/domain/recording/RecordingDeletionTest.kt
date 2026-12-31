@@ -5,8 +5,6 @@ import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.repository.VoiceRecordRepository
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -22,7 +20,7 @@ class RecordingDeletionTest {
             transcriptionCanceller = TranscriptionCanceller { events += "cancel:$it" },
         )
 
-        assertTrue(delete("record_1"))
+        assertEquals(RecordingDeletion.DELETED, delete("record_1"))
         assertEquals(listOf("cancel:record_1", "delete:record_1"), events)
     }
 
@@ -52,7 +50,6 @@ private class DeletionVoiceRecordRepository(
     private val events: MutableList<String> = mutableListOf(),
 ) : VoiceRecordRepository {
     private val ids = initialIds.toMutableSet()
-    override val records: Flow<List<VoiceRecord>> = emptyFlow()
 
     fun contains(id: String): Boolean = id in ids
 
@@ -63,9 +60,9 @@ private class DeletionVoiceRecordRepository(
     override suspend fun findById(id: String): VoiceRecord? =
         if (id in ids) deletionRecord(id) else null
 
-    override suspend fun delete(id: String): Boolean {
+    override suspend fun delete(id: String): RecordingDeletion {
         events += "delete:$id"
-        return ids.remove(id)
+        return if (ids.remove(id)) RecordingDeletion.DELETED else RecordingDeletion.NOT_FOUND
     }
 }
 

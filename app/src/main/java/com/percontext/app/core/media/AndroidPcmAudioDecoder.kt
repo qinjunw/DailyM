@@ -25,14 +25,14 @@ class AndroidPcmAudioDecoder(
 
     override suspend fun decodeMono16Khz(
         audioLocation: String,
-        onSamples: (FloatArray) -> Unit,
+        onSamples: suspend (FloatArray) -> Unit,
     ): PcmDecodeResult = withContext(dispatcher) {
         decodeBlocking(audioLocation, onSamples)
     }
 
     private suspend fun decodeBlocking(
         audioLocation: String,
-        onSamples: (FloatArray) -> Unit,
+        onSamples: suspend (FloatArray) -> Unit,
     ): PcmDecodeResult {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -90,7 +90,7 @@ class AndroidPcmAudioDecoder(
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = codec.outputFormat
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     else -> if (outputIndex >= 0) {
-                        if (bufferInfo.size > 0 &&
+                        val output = if (bufferInfo.size > 0 &&
                             bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
                         ) {
                             val format = outputFormat ?: codec.outputFormat
@@ -111,15 +111,17 @@ class AndroidPcmAudioDecoder(
                                 sourceSampleRate = sampleRate,
                                 targetSampleRate = PcmDecodeResult.TARGET_SAMPLE_RATE,
                             ).also { resampler = it }
-                            val output = activeResampler.accept(monoSamples)
-                            if (output.isNotEmpty()) {
-                                currentCoroutineContext().ensureActive()
-                                onSamples(output)
-                                outputSampleCount += output.size
-                            }
+                            activeResampler.accept(monoSamples)
+                        } else {
+                            null
                         }
                         outputEnded = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                         codec.releaseOutputBuffer(outputIndex, false)
+                        if (output != null && output.isNotEmpty()) {
+                            currentCoroutineContext().ensureActive()
+                            onSamples(output)
+                            outputSampleCount += output.size
+                        }
                     }
                 }
             }

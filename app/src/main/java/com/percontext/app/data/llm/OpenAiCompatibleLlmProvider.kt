@@ -1,14 +1,12 @@
 package com.percontext.app.data.llm
 
 import com.percontext.app.domain.llm.LlmConfigurationException
+import com.percontext.app.domain.llm.LlmConnection
 import com.percontext.app.domain.llm.LlmProvider
 import com.percontext.app.domain.llm.LlmProviderException
 import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.llm.LlmRequest
 import com.percontext.app.domain.llm.LlmResponse
-import com.percontext.app.domain.llm.LlmSettingsRepository
-import com.percontext.app.domain.llm.CustomLlmConfiguration
-import com.percontext.app.domain.llm.validateCustomLlmConfiguration
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
@@ -48,19 +46,12 @@ fun createLlmHttpClient(
 
 class OpenAiCompatibleLlmProvider(
     private val httpClient: HttpClient,
-    private val settingsRepository: LlmSettingsRepository,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) : LlmProvider {
-    override suspend fun generate(request: LlmRequest): LlmResponse {
-        val connection = settingsRepository.connection()
-        val settings = connection.settings
-        val preset = LlmProviderPresets.find(settings.providerId)
-            ?: throw LlmConfigurationException("Unknown LLM provider")
-        val configuration = if (preset.id == LlmProviderPresets.custom.id) {
-            runCatching { validateCustomLlmConfiguration(settings.baseUrl, settings.model) }
-                .getOrElse { throw LlmConfigurationException("Invalid custom model configuration") }
-        } else CustomLlmConfiguration(preset.baseUrl, preset.defaultModel)
-        val apiKey = connection.apiKey?.takeIf(String::isNotBlank)
+    override suspend fun generate(request: LlmRequest, connection: LlmConnection): LlmResponse {
+        val preset = connection.preset
+        val configuration = connection.configuration
+        val apiKey = connection.apiKey
             ?: throw LlmConfigurationException("Missing API key")
         val requestBody = buildJsonObject {
             put("model", configuration.model)

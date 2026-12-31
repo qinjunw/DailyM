@@ -23,6 +23,29 @@ data class DailyContextEntity(
     val generatedAtMillis: Long?,
     val updatedAtMillis: Long,
     val failureCode: String?,
+    val requestId: String? = null,
+)
+
+@Entity(
+    tableName = "previous_daily_contexts",
+    primaryKeys = ["dayKey"],
+    foreignKeys = [
+        ForeignKey(
+            entity = DailyContextEntity::class,
+            parentColumns = ["dayKey"],
+            childColumns = ["dayKey"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class PreviousDailyContextEntity(
+    val dayKey: String,
+    val zoneId: String,
+    val structuredJson: String,
+    val schemaVersion: String,
+    val providerId: String?,
+    val model: String?,
+    val generatedAtMillis: Long?,
 )
 
 @Entity(
@@ -71,9 +94,4 @@ data class DailyTranscriptRow(
     val transcriptId: String,
     val recordedAtMillis: Long,
     val text: String,
-)
-
-data class TranscribedRecordStampRow(
-    val recordId: String,
-    val recordedAtMillis: Long,
 )

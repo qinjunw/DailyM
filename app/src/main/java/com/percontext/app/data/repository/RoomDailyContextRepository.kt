@@ -5,58 +5,85 @@ import com.percontext.app.data.db.DailyContextEntity
 import com.percontext.app.data.db.DailyContextRow
 import com.percontext.app.data.db.DailyContextSourceDao
 import com.percontext.app.data.db.DailyContextSourceEntity
+import com.percontext.app.domain.asr.hasValidTranscriptText
 import com.percontext.app.domain.dailycontext.DAILY_CONTEXT_SCHEMA_VERSION
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextFailureCode
 import com.percontext.app.domain.dailycontext.DailyContextRepository
+import com.percontext.app.domain.dailycontext.DailyContextRequest
 import com.percontext.app.domain.dailycontext.DailyContextResponseParser
+import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextSource
 import com.percontext.app.domain.dailycontext.DailyContextSourceRepository
 import com.percontext.app.domain.dailycontext.DailyContextStatus
-import com.percontext.app.domain.dailycontext.TranscribedRecordStamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 class RoomDailyContextRepository(
     private val dao: DailyContextDao,
     private val parser: DailyContextResponseParser = DailyContextResponseParser(),
 ) : DailyContextRepository {
-    override val contexts: Flow<List<DailyContext>> = dao.observeAll()
-        .map { rows -> rows.map(::toDomain) }
-        .flowOn(Dispatchers.IO)
+    fun observeDays(firstDay: String, endExclusive: String): Flow<List<String>> =
+        dao.observeDays(firstDay, endExclusive)
+
+    fun observeDay(dayKey: String): Flow<DailyContext?> = dao.observeDay(dayKey)
+        .distinctUntilChanged()
+        .map { it?.let(::toDomain) }
+        .flowOn(Dispatchers.Default)
 
     override suspend fun find(dayKey: String): DailyContext? = dao.find(dayKey)?.let(::toDomain)
 
-    override suspend fun markQueued(dayKey: String, zoneId: String, updatedAtMillis: Long) {
-        dao.upsert(statusEntity(dayKey, zoneId, DailyContextStatus.QUEUED, updatedAtMillis))
-    }
-
-    override suspend fun markProcessing(
-        dayKey: String,
-        zoneId: String,
-        inputFingerprint: String,
-        updatedAtMillis: Long,
-    ) {
-        val processing = statusEntity(dayKey, zoneId, DailyContextStatus.PROCESSING, updatedAtMillis)
-        dao.upsert(
-            processing.copy(
-                inputFingerprint = if (processing.structuredJson == null) {
-                    inputFingerprint
-                } else {
-                    processing.inputFingerprint
-                },
-            ),
+    override suspend fun findPrevious(dayKey: String): DailyContextRevision? = withContext(Dispatchers.IO) {
+        val previous = dao.findPrevious(dayKey) ?: return@withContext null
+        DailyContextRevision(
+            dayKey = previous.dayKey,
+            zoneId = previous.zoneId,
+            content = parser.parse(previous.structuredJson).content,
+            generatedAtMillis = previous.generatedAtMillis,
+            providerId = previous.providerId,
+            model = previous.model,
         )
     }
 
+    override suspend fun markQueued(request: DailyContextRequest, updatedAtMillis: Long): Boolean =
+        dao.queueIfAvailable(
+            DailyContextEntity(
+                dayKey = request.scope.dayKey,
+                zoneId = request.scope.zoneId,
+                title = null,
+                summary = null,
+                structuredJson = null,
+                schemaVersion = DAILY_CONTEXT_SCHEMA_VERSION,
+                providerId = null,
+                model = null,
+                status = DailyContextStatus.QUEUED.name,
+                inputFingerprint = request.scope.inputFingerprint,
+                generatedAtMillis = null,
+                updatedAtMillis = updatedAtMillis,
+                failureCode = null,
+                requestId = request.id.toString(),
+            ),
+        )
+
+    suspend fun cancelQueued(dayKey: String, requestId: String): Boolean =
+        dao.cancelQueued(dayKey, requestId, System.currentTimeMillis()) == 1
+
+    override suspend fun markProcessing(request: DailyContextRequest, updatedAtMillis: Long): Boolean =
+        dao.markProcessing(request.scope.dayKey, request.id.toString(), updatedAtMillis) == 1
+
     override suspend fun saveSuccessful(
+        request: DailyContextRequest,
         context: DailyContext,
         sources: List<DailyContextSource>,
     ) {
         requireNotNull(context.content)
+        requireNotNull(context.structuredJson)
         dao.saveWithSources(
+            requestId = request.id.toString(),
             context = DailyContextEntity(
                 dayKey = context.dayKey,
                 zoneId = context.zoneId,
@@ -85,42 +112,12 @@ class RoomDailyContextRepository(
     }
 
     override suspend fun markFailed(
-        dayKey: String,
-        zoneId: String,
+        request: DailyContextRequest,
         failureCode: DailyContextFailureCode,
         updatedAtMillis: Long,
     ) {
-        dao.upsert(
-            statusEntity(dayKey, zoneId, DailyContextStatus.FAILED, updatedAtMillis)
-                .copy(failureCode = failureCode.name),
-        )
+        dao.markFailed(request.scope.dayKey, request.id.toString(), failureCode.name, updatedAtMillis)
     }
-
-    private suspend fun statusEntity(
-        dayKey: String,
-        zoneId: String,
-        status: DailyContextStatus,
-        updatedAtMillis: Long,
-    ): DailyContextEntity = dao.findEntity(dayKey)?.copy(
-        zoneId = zoneId,
-        status = status.name,
-        updatedAtMillis = updatedAtMillis,
-        failureCode = null,
-    ) ?: DailyContextEntity(
-        dayKey = dayKey,
-        zoneId = zoneId,
-        title = null,
-        summary = null,
-        structuredJson = null,
-        schemaVersion = DAILY_CONTEXT_SCHEMA_VERSION,
-        providerId = null,
-        model = null,
-        status = status.name,
-        inputFingerprint = null,
-        generatedAtMillis = null,
-        updatedAtMillis = updatedAtMillis,
-        failureCode = null,
-    )
 
     private fun toDomain(row: DailyContextRow): DailyContext {
         val entity = row.context
@@ -139,6 +136,7 @@ class RoomDailyContextRepository(
             generatedAtMillis = entity.generatedAtMillis,
             updatedAtMillis = entity.updatedAtMillis,
             failureCode = entity.failureCode?.let(DailyContextFailureCode::valueOf),
+            requestId = entity.requestId,
         )
     }
 }
@@ -146,22 +144,17 @@ class RoomDailyContextRepository(
 class RoomDailyContextSourceRepository(
     private val dao: DailyContextSourceDao,
 ) : DailyContextSourceRepository {
-    override val transcribedRecords: Flow<List<TranscribedRecordStamp>> =
-        dao.observeTranscribedRecords()
-            .map { rows -> rows.map { TranscribedRecordStamp(it.recordId, it.recordedAtMillis) } }
-            .flowOn(Dispatchers.IO)
-
     override suspend fun findBetween(
         startMillis: Long,
         endExclusiveMillis: Long,
     ): List<DailyContextSource> = dao.findBetween(startMillis, endExclusiveMillis)
-        .mapIndexed { index, row ->
+        .filter { hasValidTranscriptText(it.text) }
+        .map { row ->
             DailyContextSource(
                 recordId = row.recordId,
                 transcriptId = row.transcriptId,
                 recordedAtMillis = row.recordedAtMillis,
                 text = row.text,
-                position = index,
             )
         }
 }

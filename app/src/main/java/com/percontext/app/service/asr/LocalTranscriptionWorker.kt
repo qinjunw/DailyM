@@ -13,11 +13,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.percontext.app.PerContextApplication
 import com.percontext.app.R
-import com.percontext.app.domain.model.TranscriptStatus
+import com.percontext.app.domain.asr.TranscriptionRequest
+import com.percontext.app.domain.asr.runTranscriptionStep
 import com.percontext.app.domain.repository.TranscriptRepository
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 
 class LocalTranscriptionWorker(
     appContext: Context,
@@ -25,12 +24,13 @@ class LocalTranscriptionWorker(
 ) : CoroutineWorker(appContext, workerParameters) {
     override suspend fun doWork(): Result {
         val recordId = inputData.getString(RECORD_ID_KEY) ?: return Result.failure()
+        val request = TranscriptionRequest(recordId, inputData.getString(REQUEST_ID_KEY))
         val application = applicationContext as? PerContextApplication ?: return Result.failure()
         val succeeded = executeTranscriptionWorker(
-            recordId = recordId,
+            request = request,
             transcriptRepository = application.container.transcriptRepository,
             enterForeground = { setForeground(createForegroundInfo()) },
-            operation = { application.container.transcribeRecord(recordId) },
+            operation = { application.container.transcribeRecord(request) },
         )
         return if (succeeded) Result.success() else Result.failure()
     }
@@ -82,6 +82,7 @@ class LocalTranscriptionWorker(
 
     companion object {
         const val RECORD_ID_KEY = "record_id"
+        const val REQUEST_ID_KEY = "request_id"
 
         private const val NOTIFICATION_CHANNEL_ID = "local_transcription"
         private const val NOTIFICATION_ID_BASE = 10_000
@@ -98,32 +99,13 @@ internal fun transcriptionForegroundServiceType(sdkInt: Int): Int =
     }
 
 internal suspend fun executeTranscriptionWorker(
-    recordId: String,
+    request: TranscriptionRequest,
     transcriptRepository: TranscriptRepository,
     enterForeground: suspend () -> Unit,
     operation: suspend () -> Unit,
 ): Boolean {
-    try {
-        enterForeground()
-    } catch (cancellation: CancellationException) {
-        try {
-            withContext(NonCancellable) {
-                transcriptRepository.setStatus(recordId, TranscriptStatus.NOT_REQUESTED)
-            }
-        } catch (cleanupFailure: Throwable) {
-            if (cleanupFailure !== cancellation) {
-                cancellation.addSuppressed(cleanupFailure)
-            }
-        }
-        throw cancellation
-    } catch (_: Throwable) {
-        withContext(NonCancellable) {
-            transcriptRepository.setStatus(recordId, TranscriptStatus.FAILED)
-        }
-        return false
-    }
-
     return try {
+        transcriptRepository.runTranscriptionStep(request, enterForeground)
         operation()
         true
     } catch (cancellation: CancellationException) {

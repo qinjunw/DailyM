@@ -4,12 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -45,32 +46,41 @@ import com.percontext.app.domain.appearance.AppearanceSettings
 import com.percontext.app.domain.appearance.AppearanceSettingsRepository
 import com.percontext.app.domain.appearance.ThemeMode
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextStatus
-import com.percontext.app.domain.dailycontext.TranscribedRecordStamp
+import com.percontext.app.domain.dailycontext.LocalDateRange
+import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordStatus
+import com.percontext.app.domain.model.RecordingSummary
+import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
+import com.percontext.app.domain.recording.PendingSave
+import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import com.percontext.app.feature.record.RecordViewModel
 import com.percontext.app.feature.review.ReviewFeatureGateway
-import com.percontext.app.feature.review.ReviewRecordingSummary
 import com.percontext.app.feature.review.ReviewTimeProvider
 import com.percontext.app.feature.review.ReviewTimeSnapshot
 import com.percontext.app.feature.review.ReviewViewModel
 import com.percontext.app.feature.settings.AppearanceViewModel
 import com.percontext.app.feature.settings.ProviderSettingsGateway
 import com.percontext.app.feature.settings.SettingsViewModel
-import com.percontext.app.ui.theme.PerContextTheme
 import com.percontext.app.ui.theme.LocalColor
+import com.percontext.app.ui.theme.PerContextTheme
 import com.percontext.app.ui.theme.RecordColor
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -79,9 +89,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 
 class RecordReviewLayoutTest {
     @get:Rule
@@ -95,6 +102,160 @@ class RecordReviewLayoutTest {
 
     @After
     fun clearViewModels() = composeRule.runOnUiThread { viewModels.clear() }
+
+    @Test
+    fun shortScreenShowsTheFullStopButtonAndKeepsCalendarNavigationReachable() {
+        showApp(width = 360, height = 672, fontScale = 1f, withContext = false)
+        assertFullyVisible("recording_card_layout_1")
+        assertFirstScreenControls("short")
+        val original = anchors()
+        selectTab("回顾")
+        assertAnchors(original, anchors())
+        assertFullyVisible("previous_month")
+        assertFullyVisible("next_month")
+        composeRule.onNodeWithTag("previous_month").performClick()
+        composeRule.onNodeWithText("2026 年 7 月").assertIsDisplayed()
+        composeRule.onNodeWithTag("next_month").performClick()
+        composeRule.onNodeWithText("2026 年 8 月").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_day_2026-08-31").performScrollTo().performClick()
+        composeRule.onNodeWithTag("selected_day_recordings").performScrollTo().assertIsDisplayed()
+        assertAnchors(original, anchors())
+    }
+
+    @Test
+    fun shortScreenKeepsTheFirstRetryAndCancelActionsInView() {
+        showApp(width = 360, height = 672, fontScale = 1f, withContext = false)
+        composeRule.runOnIdle { fixture.setFirstStatus(TranscriptStatus.NO_SPEECH) }
+        assertFullyVisible("recording_card_layout_1")
+        composeRule.onNodeWithText("未识别到有效语音").assertIsDisplayed()
+        evidence("short-retry", anchors())
+        composeRule.onNodeWithText("重试转写").performClick()
+        assertFullyVisible("recording_card_layout_1")
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("layout_1"), fixture.transcriptionRequests)
+            assertEquals(listOf("layout_1"), fixture.cancelRequests)
+        }
+    }
+
+    @Test
+    fun shortScreenWithLargerTextCanStopWithoutScrolling() {
+        showApp(width = 360, height = 672, fontScale = 1.6f, withContext = false)
+        assertFirstScreenControls("short-large")
+    }
+
+    private fun assertFirstScreenControls(name: String) {
+        val original = anchors()
+        assertFullyVisible("recording_action_button")
+        evidence("$name-ready", original)
+        composeRule.runOnIdle {
+            fixture.recordingSession.value = RecordingSession.Recording(System.currentTimeMillis() - 3_600_000L)
+        }
+        composeRule.waitForIdle()
+        assertAnchors(original, anchors())
+        assertEquals(0f, scrollPosition("daily_panel_scroll"), 0.001f)
+        listOf("recording_timer", "recording_status", "recording_action_button").forEach { tag ->
+            assertFullyVisible(tag)
+            assertContains(bounds("daily_main_panel"), bounds(tag))
+        }
+        evidence("$name-stop", anchors())
+        composeRule.onNodeWithContentDescription("停止录音").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(1, fixture.stopRequests) }
+    }
+
+    @Test
+    fun cancellingATranscriptionReachesTheSessionForThatRecording() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        composeRule.runOnIdle { fixture.setFirstStatus(TranscriptStatus.QUEUED) }
+        composeRule.onNodeWithText("等待转写").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("layout_1"), fixture.cancelRequests) }
+    }
+
+    @Test
+    fun recordingOnlyOpensTheOtherPagesWhenRequested() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        composeRule.onNodeWithContentDescription("开始录音").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertFalse(fixture.review.isInitialized())
+            assertFalse(fixture.preferences.isInitialized())
+        }
+        selectTab("回顾")
+        composeRule.onNodeWithTag("selected_day_recordings").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertTrue(fixture.review.isInitialized())
+            assertFalse(fixture.preferences.isInitialized())
+        }
+        composeRule.onNodeWithContentDescription("打开设置").performClick()
+        composeRule.onNodeWithText("外观").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(fixture.preferences.isInitialized()) }
+    }
+
+    @Test
+    fun reviewActionsUseTheSamePlayerAndQueueAndKeepTheDayAfterSetup() {
+        showApp(width = 360, height = 672, fontScale = 1f, withContext = false, today = 27)
+        composeRule.runOnIdle {
+            fixture.setFirstStatus(TranscriptStatus.NOT_REQUESTED)
+            fixture.providerSettings.value = LlmSettings()
+        }
+        selectTab("回顾")
+        composeRule.onNodeWithTag("review_day_2026-08-31").performScrollTo().performClick()
+        composeRule.onNodeWithText("设置模型服务").performScrollTo().performClick()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("模型服务"))
+        composeRule.runOnIdle { fixture.providerSettings.value = LlmSettings(hasApiKey = true) }
+        androidx.test.espresso.Espresso.pressBack()
+        composeRule.onNodeWithTag("selected_day_date", useUnmergedTree = true).assertTextEquals("2026 年 8 月 31 日")
+        composeRule.onNodeWithText("12 段录音 · 生成时发送 11 条转写").performScrollTo().assertIsDisplayed()
+        evidence("short-review", anchors())
+        composeRule.onNodeWithTag("selected_day_recordings").performClick()
+        composeRule.onNodeWithTag("day_play_layout_1").performClick()
+        composeRule.onNodeWithContentDescription("暂停").assertIsDisplayed()
+        composeRule.onNodeWithTag("day_transcript_layout_1").performClick()
+        composeRule.onNodeWithText("等待转写").assertIsDisplayed()
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.onNodeWithContentDescription("关闭当天录音").performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("layout_1"), fixture.playRequests)
+            assertEquals(listOf("layout_1"), fixture.transcriptionRequests)
+            assertEquals(listOf("layout_1"), fixture.cancelRequests)
+            assertEquals(PlaybackState(), fixture.state.value)
+            assertTrue(fixture.reviewRequests.isEmpty())
+        }
+    }
+
+    @Test
+    fun scrollingLoadsTheOldestRecordAcrossThreeWindows() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        composeRule.runOnIdle { fixture.extendHistory(63) }
+        composeRule.onNodeWithText("63 条").assertIsDisplayed()
+        listOf(30, 60, 63).forEach { index ->
+            val item = "recording_card_layout_$index"
+            composeRule.onNodeWithTag("recent_records_list").performScrollToNode(hasTestTag(item))
+            composeRule.onNodeWithTag(item).performScrollTo().assertIsDisplayed()
+        }
+        composeRule.runOnIdle { assertEquals(listOf(30, 60, 90), fixture.windows) }
+    }
+
+    @Test
+    fun pendingSaveOnlyReturnsToTheTopWhenANewRecordingNeedsAttention() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        val first = PendingSave("record_pending", "content://media/1", 1L, 1_500L)
+        composeRule.runOnIdle { fixture.pendingSaves.value = listOf(first) }
+        composeRule.onNodeWithText("另存一份").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("recent_records_list")
+            .performScrollToNode(hasTestTag("recording_card_layout_8"))
+        val before = bounds("recording_card_layout_8")
+        selectTab("回顾")
+        selectTab("记录")
+        assertRect(before, bounds("recording_card_layout_8"))
+        composeRule.onNodeWithContentDescription("打开设置").performClick()
+        androidx.test.espresso.Espresso.pressBack()
+        assertRect(before, bounds("recording_card_layout_8"))
+        composeRule.runOnIdle {
+            fixture.pendingSaves.value = listOf(PendingSave("record_new", "content://media/2", 2L, 2_000L), first)
+        }
+        composeRule.onNodeWithText("最近记录").assertIsDisplayed()
+    }
 
     @Test
     fun standardScreenPreservesCrossPageAnchorsAndBothScrolledLists() {
@@ -316,23 +477,8 @@ class RecordReviewLayoutTest {
 
     private fun showApp(width: Int, height: Int, fontScale: Float, withContext: Boolean, today: Int = 31) {
         this.fontScale = fontScale
-        lateinit var record: RecordViewModel
-        lateinit var review: ReviewViewModel
-        lateinit var settings: SettingsViewModel
-        lateinit var appearance: AppearanceViewModel
-        composeRule.runOnUiThread {
-            fixture = LayoutFixture(withContext)
-            record = RecordViewModel(fixture, fixture)
-            review = ReviewViewModel(fixture, ReviewTimeProvider {
-                ReviewTimeSnapshot(localDayRange("2026-08-$today", "Asia/Hong_Kong").startMillis + 43_200_000L, "Asia/Hong_Kong")
-            })
-            settings = SettingsViewModel(fixture)
-            appearance = AppearanceViewModel(fixture)
-            viewModels.put("record", record)
-            viewModels.put("review", review)
-            viewModels.put("settings", settings)
-            viewModels.put("appearance", appearance)
-        }
+        fixture = LayoutFixture(withContext)
+        val appContent = composeRule.runOnUiThread { fixture.appContent(viewModels, today) }
         composeRule.setContent {
             val screenDensity = LocalDensity.current
             density = screenDensity.density
@@ -341,7 +487,7 @@ class RecordReviewLayoutTest {
                     recordingMarkerColor = RecordColor
                     contextMarkerColor = LocalColor
                     Box(Modifier.requiredSize(width.dp, height.dp).testTag("layout_test_viewport")) {
-                        PerContextApp(record, review, settings, appearance, fixture::startRecording)
+                        appContent()
                     }
                 }
             }
@@ -493,17 +639,40 @@ class RecordReviewLayoutTest {
     }
 }
 
-private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, PlaybackController,
+internal class LayoutFixture(withContext: Boolean, recordCount: Int = 12) : RecordingFeatureGateway, PlaybackController,
     ReviewFeatureGateway, ProviderSettingsGateway, AppearanceSettingsRepository {
+    lateinit var review: Lazy<ReviewViewModel>
+        private set
+    lateinit var preferences: Lazy<SettingsViewModel>
+        private set
+
+    fun appContent(viewModels: ViewModelStore, today: Int = 31): @Composable () -> Unit {
+        val record = RecordViewModel(this, this)
+        review = lazy {
+            ReviewViewModel(this, ReviewTimeProvider {
+                val start = localDayRange("2026-08-$today", "Asia/Hong_Kong").startMillis
+                ReviewTimeSnapshot(start + 43_200_000L, "Asia/Hong_Kong")
+            }).also { viewModels.put("review", it) }
+        }
+        preferences = lazy { SettingsViewModel(this).also { viewModels.put("settings", it) } }
+        val appearance = AppearanceViewModel(this)
+        viewModels.put("record", record)
+        viewModels.put("appearance", appearance)
+        return { PerContextApp(record, review, preferences, appearance, ::startRecording) }
+    }
+
     private val epoch = localDayRange("2026-08-31", "Asia/Hong_Kong").startMillis + 43_200_000L
-    override val records = MutableStateFlow((1..12).map { i ->
+    private val records = MutableStateFlow((1..recordCount).map { i ->
         VoiceRecord("layout_$i", epoch + i * 60_000L, 60_000L, "/synthetic/layout_$i.m4a", "AAC-LC/M4A",
-            RecordStatus.RECORDED, 1024L, TranscriptStatus.SUCCEEDED, "合成转写内容 $i")
+            RecordStatus.RECORDED, TranscriptStatus.SUCCEEDED)
     })
     override val recordingSession = MutableStateFlow<RecordingSession>(RecordingSession.Idle)
+    override val pendingSaves = MutableStateFlow(emptyList<PendingSave>())
+    override suspend fun retryRecordingSave(recordId: String) = false
+    override suspend fun saveRecordingCopy(recordId: String, destination: String) = false
     override val recordingInputLevel = MutableStateFlow(0f)
     override val state = MutableStateFlow(PlaybackState())
-    override val dailyContexts = MutableStateFlow(if (withContext) listOf(DailyContext(
+    val dailyContexts = MutableStateFlow(if (withContext) listOf(DailyContext(
         dayKey = "2026-08-31", zoneId = "Asia/Hong_Kong",
         content = DailyContextContent("合成回顾", "用于验证详情区域滚动和切页后状态保留的合成摘要。".repeat(15),
             List(4) { "合成主题 $it" }, emptyList(), emptyList(), emptyList(), emptyList()),
@@ -511,25 +680,75 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
         status = DailyContextStatus.SUCCEEDED, inputFingerprint = "synthetic", sourceCount = 12,
         generatedAtMillis = epoch, updatedAtMillis = epoch,
     )) else emptyList())
-    override val transcribedRecords = MutableStateFlow(records.value.map { TranscribedRecordStamp(it.id, it.createdAtMillis) })
-    override val recordingSummaries = MutableStateFlow(records.value.map {
-        ReviewRecordingSummary(it.id, it.createdAtMillis, it.durationMillis, it.transcriptStatus)
-    })
+    val windows = mutableListOf<Int>()
+    override fun recentRecordings(limit: Int) = records.map {
+        RecordingWindow(it.take(limit), it.size)
+    }.also { windows += limit }
+
+    fun extendHistory(count: Int) {
+        val sample = records.value.first()
+        records.value = List(count) { index ->
+            sample.copy(id = "layout_${index + 1}", createdAtMillis = epoch - index * 60_000L)
+        }
+    }
+    override suspend fun findRecording(recordId: String) = records.value.find { it.id == recordId }
+    override suspend fun audioSize(record: VoiceRecord) = 1024L
+    override suspend fun transcriptText(recordId: String) = "合成转写内容 $recordId"
+    override fun dailyContext(dayKey: String) = dailyContexts.map { list -> list.find { it.dayKey == dayKey } }
+    override fun contextDays(firstDay: String, endExclusive: String) = dailyContexts.map { list ->
+        list.map { it.dayKey }.filter { it >= firstDay && it < endExclusive }
+    }
+    override fun recordingsByDay(range: LocalDateRange) =
+        records.map { list ->
+            list.filter { it.createdAtMillis in range.startMillis until range.endExclusiveMillis }.groupBy(
+                { dayKeyAt(it.createdAtMillis, range.zone.id) },
+                { RecordingSummary(it.id, it.createdAtMillis, it.durationMillis, it.transcriptStatus) },
+            )
+        }
     override val providerPresets = LlmProviderPresets.all
-    override val providerSettings = MutableStateFlow(LlmSettings())
+    override val providerSettings = MutableStateFlow(LlmSettings(hasApiKey = true))
     override val settings = MutableStateFlow(AppearanceSettings())
     val reviewRequests = mutableListOf<String>()
+    val cancelRequests = mutableListOf<String>()
+    val transcriptionRequests = mutableListOf<String>()
+    val playRequests = mutableListOf<String>()
+    var stopRequests = 0
     var startRequests = 0
+    fun setFirstStatus(status: TranscriptStatus) {
+        records.value = records.value.mapIndexed { index, record ->
+            if (index == 0) record.copy(transcriptStatus = status) else record
+        }
+    }
     override fun startRecording() { startRequests++ }
-    override fun stopRecording() = Unit
-    override fun isTranscriptionAvailable() = true
-    override suspend fun requestTranscription(recordId: String) = true
-    override suspend fun deleteRecording(recordId: String) = false
-    override fun toggle(record: VoiceRecord) = Unit
+    override fun stopRecording() { stopRequests++ }
+    override suspend fun isTranscriptionAvailable() = true
+    override suspend fun requestTranscription(recordId: String): Boolean {
+        transcriptionRequests += recordId
+        setFirstStatus(TranscriptStatus.QUEUED)
+        return true
+    }
+    override suspend fun cancelTranscription(recordId: String): Boolean {
+        cancelRequests += recordId
+        return true
+    }
+    override suspend fun deleteRecording(recordId: String) = RecordingDeletion.NOT_FOUND
+    override fun toggle(record: VoiceRecord) {
+        playRequests += record.id
+        state.value = PlaybackState(recordId = record.id, isPlaying = true)
+    }
     override fun seekTo(recordId: String, fraction: Float) = Unit
-    override fun stop(recordId: String) = Unit
+    override fun stop(recordId: String) {
+        if (state.value.recordId == recordId) state.value = PlaybackState()
+    }
     override fun release() = Unit
-    override suspend fun requestDailyContext(dayKey: String, zoneId: String, allowChangedInput: Boolean): DailyContextRequestResult {
+    override suspend fun previousDailyContext(dayKey: String) = null
+    override suspend fun cancelWaiting(dayKey: String, requestId: String) = false
+
+    override suspend fun requestDailyContext(
+        dayKey: String,
+        zoneId: String,
+        approval: DailyContextApproval,
+    ): DailyContextRequestResult {
         reviewRequests += dayKey
         return DailyContextRequestResult.QUEUED
     }

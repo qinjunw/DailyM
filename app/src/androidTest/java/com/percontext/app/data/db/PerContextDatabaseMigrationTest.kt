@@ -33,7 +33,7 @@ class PerContextDatabaseMigrationTest {
     }
 
     @Test
-    fun version1RecordSurvivesMigrationToVersion4() = runTest {
+    fun version1RecordSurvivesMigrationToVersion6() = runTest {
         helper.createDatabase(1).use { database ->
             database.execute(
                 """
@@ -48,7 +48,7 @@ class PerContextDatabaseMigrationTest {
             )
         }
 
-        helper.runMigrationsAndValidate(4, emptyList()).use { database ->
+        helper.runMigrationsAndValidate(6, emptyList()).use { database ->
             assertEquals("/record_v1.m4a", database.text("SELECT audioPath FROM records"))
             assertEquals(1L, database.long("SELECT COUNT(*) FROM records"))
             assertEquals(0L, database.long("SELECT COUNT(*) FROM transcripts"))
@@ -59,7 +59,7 @@ class PerContextDatabaseMigrationTest {
     }
 
     @Test
-    fun version2TranscriptGraphAndForeignKeysSurviveMigrationToVersion4() = runTest {
+    fun version2TranscriptGraphAndForeignKeysSurviveMigrationToVersion6() = runTest {
         helper.createDatabase(2).use { database ->
             database.execute(
                 """
@@ -92,7 +92,7 @@ class PerContextDatabaseMigrationTest {
             )
         }
 
-        helper.runMigrationsAndValidate(4, emptyList()).use { database ->
+        helper.runMigrationsAndValidate(6, emptyList()).use { database ->
             assertEquals("record_v2", database.text("SELECT id FROM records"))
             assertEquals("保留正文", database.text("SELECT rawText FROM transcripts"))
             assertEquals("保留分段", database.text("SELECT text FROM transcript_segments"))
@@ -145,7 +145,7 @@ class PerContextDatabaseMigrationTest {
             )
         }
 
-        helper.runMigrationsAndValidate(4, emptyList()).use { database ->
+        helper.runMigrationsAndValidate(6, emptyList()).use { database ->
             database.execute(
                 """
                 INSERT INTO daily_contexts (
@@ -175,6 +175,137 @@ class PerContextDatabaseMigrationTest {
             database.execute("DELETE FROM records WHERE id = 'record_v3'")
             assertEquals(0L, database.long("SELECT COUNT(*) FROM daily_context_sources"))
             assertEquals(1L, database.long("SELECT COUNT(*) FROM daily_contexts"))
+        }
+    }
+
+    @Test
+    fun version4OnlyMarksUnusableSuccessfulTranscriptsForRetry() = runTest {
+        helper.createDatabase(4).use { database ->
+            listOf("。", "  ", "我。", "7").forEachIndexed { index, text ->
+                database.execute(
+                    """
+                    INSERT INTO records VALUES (
+                        'r$index', $index, 100, 'file$index', 'AAC-LC/M4A',
+                        'RECORDED', 'SUCCEEDED', 'NOT_REQUESTED'
+                    )
+                    """.trimIndent(),
+                )
+                database.execute(
+                    """
+                    INSERT INTO transcripts VALUES (
+                        't$index', 'r$index', '$text', 'zh', 'local', 'model', 30, 40
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        helper.runMigrationsAndValidate(6, emptyList()).use { database ->
+            assertEquals(2L, database.long("SELECT COUNT(*) FROM records WHERE transcriptStatus = 'NO_SPEECH'"))
+            assertEquals("SUCCEEDED", database.text("SELECT transcriptStatus FROM records WHERE id = 'r2'"))
+            assertEquals("SUCCEEDED", database.text("SELECT transcriptStatus FROM records WHERE id = 'r3'"))
+            assertEquals("。", database.text("SELECT rawText FROM transcripts WHERE id = 't0'"))
+            assertEquals(4L, database.long("SELECT COUNT(*) FROM transcripts"))
+            assertEquals(4L, database.long("SELECT COUNT(*) FROM records WHERE transcriptionRequestId IS NULL"))
+        }
+    }
+
+    @Test
+    fun version4KeepsTheExistingReviewAndItsSourcesWithoutInventingAPreviousRevision() = runTest {
+        val review = """{"title":"当天","summary":"摘要","topics":[],"ideas":[],"questions":[],"decisions":[],"todos":[]}"""
+        helper.createDatabase(4).use { database ->
+            database.execute(
+                """
+                INSERT INTO records (
+                    id, createdAtMillis, durationMillis, audioPath, audioCodec,
+                    recordStatus, transcriptStatus, contextStatus
+                ) VALUES ('r', 10, 20, '/r.m4a', 'AAC', 'RECORDED', 'SUCCEEDED', 'NOT_REQUESTED')
+                """.trimIndent(),
+            )
+            database.execute(
+                """
+                INSERT INTO transcripts (
+                    id, recordId, rawText, language, provider, model, createdAtMillis, updatedAtMillis
+                ) VALUES ('t', 'r', '原文', 'zh', 'sherpa-onnx', 'sensevoice', 30, 40)
+                """.trimIndent(),
+            )
+            database.execute(
+                """
+                INSERT INTO daily_contexts (
+                    dayKey, zoneId, title, summary, structuredJson, schemaVersion, providerId, model,
+                    status, inputFingerprint, generatedAtMillis, updatedAtMillis, failureCode
+                ) VALUES ('2026-08-27', 'UTC', '当天', '摘要', '$review', 'daily_context.v1',
+                    'custom', 'local', 'SUCCEEDED', 'hash', 50, 50, NULL)
+                """.trimIndent(),
+            )
+            database.execute(
+                """
+                INSERT INTO daily_context_sources (dayKey, recordId, transcriptId, position, recordedAtMillis)
+                VALUES ('2026-08-27', 'r', 't', 0, 10)
+                """.trimIndent(),
+            )
+        }
+
+        helper.runMigrationsAndValidate(6, emptyList()).use { database ->
+            assertEquals("/r.m4a", database.text("SELECT audioPath FROM records"))
+            assertEquals("原文", database.text("SELECT rawText FROM transcripts"))
+            assertEquals(review, database.text("SELECT structuredJson FROM daily_contexts"))
+            assertEquals("t", database.text("SELECT transcriptId FROM daily_context_sources"))
+            assertEquals(0L, database.long("SELECT COUNT(*) FROM previous_daily_contexts"))
+            assertForeignKey(database, "previous_daily_contexts", "daily_contexts", "dayKey", "dayKey")
+        }
+    }
+
+    @Test
+    fun version4UnconfirmedWorkIsRetryableWithoutWaitingForTheNetwork() = runTest {
+        helper.createDatabase(4).use { database ->
+            database.execute(
+                """
+                INSERT INTO daily_contexts (dayKey, zoneId, structuredJson, schemaVersion, status, updatedAtMillis)
+                VALUES
+                    ('2026-08-27', 'UTC', NULL, 'daily_context.v1', 'QUEUED', 10),
+                    ('2026-08-28', 'UTC', 'previous', 'daily_context.v1', 'PROCESSING', 20),
+                    ('2026-08-29', 'UTC', 'saved', 'daily_context.v1', 'SUCCEEDED', 30)
+                """,
+            )
+        }
+
+        helper.runMigrationsAndValidate(6, emptyList()).use { database ->
+            assertEquals(
+                2L,
+                database.long(
+                    """
+                    SELECT COUNT(*) FROM daily_contexts
+                    WHERE status = 'FAILED' AND failureCode = 'UNCONFIRMED' AND requestId IS NULL
+                    """,
+                ),
+            )
+            assertEquals(
+                "previous",
+                database.text("SELECT structuredJson FROM daily_contexts WHERE dayKey = '2026-08-28'"),
+            )
+            assertEquals("saved", database.text("SELECT structuredJson FROM daily_contexts WHERE status='SUCCEEDED'"))
+        }
+    }
+
+    @Test
+    fun version5KeepsThePendingTranscriptionRequestWhenAddingReviewHistory() = runTest {
+        helper.createDatabase(5).use { database ->
+            database.execute(
+                """
+                INSERT INTO records (
+                    id, createdAtMillis, durationMillis, audioPath, audioCodec,
+                    recordStatus, transcriptStatus, contextStatus, transcriptionRequestId
+                ) VALUES (
+                    'queued', 10, 20, '/queued.m4a', 'AAC-LC/M4A',
+                    'RECORDED', 'QUEUED', 'NOT_REQUESTED', 'current-request'
+                )
+                """.trimIndent(),
+            )
+        }
+        helper.runMigrationsAndValidate(6, emptyList()).use { database ->
+            assertEquals("current-request", database.text("SELECT transcriptionRequestId FROM records"))
+            assertEquals(0L, database.long("SELECT COUNT(*) FROM previous_daily_contexts"))
         }
     }
 

@@ -1,5 +1,10 @@
 package com.percontext.app.domain.asr
 
-fun interface TranscriptionScheduler {
-    suspend fun enqueue(recordId: String)
+data class TranscriptionRequest(
+    val recordId: String,
+    val requestId: String?,
+)
+
+interface TranscriptionScheduler : TranscriptionCanceller {
+    suspend fun enqueue(request: TranscriptionRequest)
 }

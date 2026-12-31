@@ -1,37 +1,26 @@
 package com.percontext.app.domain.dailycontext
 
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.TimeZone
 
-data class LocalDayRange(
-    val startMillis: Long,
-    val endExclusiveMillis: Long,
-)
+class LocalDateRange(first: LocalDate, endExclusive: LocalDate, zoneId: String) {
+    val zone: ZoneId = ZoneId.of(zoneId)
+    val startMillis: Long = first.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endExclusiveMillis: Long = endExclusive.atStartOfDay(zone).toInstant().toEpochMilli()
+}
 
-fun localDayRange(dayKey: String, zoneId: String): LocalDayRange {
-    val timeZone = TimeZone.getTimeZone(zoneId)
-    require(timeZone.id == zoneId || zoneId == "GMT") { "Unknown time zone: $zoneId" }
-    val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-        isLenient = false
-        this.timeZone = timeZone
-    }
-    val start = requireNotNull(formatter.parse(dayKey)) { "Invalid day: $dayKey" }
-    val end = Calendar.getInstance(timeZone).apply {
-        time = start
-        add(Calendar.DAY_OF_MONTH, 1)
-    }.timeInMillis
-    return LocalDayRange(start.time, end)
+fun localDayRange(dayKey: String, zoneId: String): LocalDateRange {
+    val day = LocalDate.parse(dayKey)
+    return LocalDateRange(day, day.plusDays(1), zoneId)
 }
 
 fun dayKeyAt(epochMillis: Long, zoneId: String): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone(zoneId)
-    }.format(Date(epochMillis))
+    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.of(zoneId)).toLocalDate().toString()
+
+private val clockTimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 
 internal fun clockTimeAt(epochMillis: Long, zoneId: String): String =
-    SimpleDateFormat("HH:mm", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone(zoneId)
-    }.format(Date(epochMillis))
+    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.of(zoneId)).format(clockTimeFormat)

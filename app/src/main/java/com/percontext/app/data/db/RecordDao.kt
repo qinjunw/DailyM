@@ -8,18 +8,25 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface RecordDao {
-    @Query("SELECT * FROM records ORDER BY createdAtMillis DESC")
-    fun observeAll(): Flow<List<RecordEntity>>
+    @Query(
+        """
+        SELECT records.*, (SELECT COUNT(*) FROM records) AS totalCount
+        FROM records
+        ORDER BY createdAtMillis DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecent(limit: Int): Flow<List<RecordListRow>>
 
     @Query(
         """
-        SELECT records.*, transcripts.rawText AS transcriptText
+        SELECT id, createdAtMillis, durationMillis, transcriptStatus
         FROM records
-        LEFT JOIN transcripts ON transcripts.recordId = records.id
-        ORDER BY records.createdAtMillis DESC
+        WHERE createdAtMillis >= :startMillis AND createdAtMillis < :endExclusiveMillis
+        ORDER BY createdAtMillis DESC, id DESC
         """,
     )
-    fun observeAllWithTranscripts(): Flow<List<RecordListRow>>
+    fun observeSummaries(startMillis: Long, endExclusiveMillis: Long): Flow<List<RecordSummaryRow>>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(record: RecordEntity)
@@ -27,16 +34,8 @@ interface RecordDao {
     @Query("SELECT * FROM records WHERE id = :id LIMIT 1")
     suspend fun findById(id: String): RecordEntity?
 
-    @Query(
-        """
-        SELECT records.*, transcripts.rawText AS transcriptText
-        FROM records
-        LEFT JOIN transcripts ON transcripts.recordId = records.id
-        WHERE records.id = :id
-        LIMIT 1
-        """,
-    )
-    suspend fun findWithTranscriptById(id: String): RecordListRow?
+    @Query("SELECT rawText FROM transcripts WHERE recordId = :id LIMIT 1")
+    suspend fun transcriptText(id: String): String?
 
     @Query("DELETE FROM records WHERE id = :id")
     suspend fun deleteById(id: String): Int

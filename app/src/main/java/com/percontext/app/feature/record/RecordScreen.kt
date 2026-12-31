@@ -1,22 +1,28 @@
 package com.percontext.app.feature.record
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,13 +32,23 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.percontext.app.core.util.formatDuration
+import com.percontext.app.core.util.formatRecordDate
+import com.percontext.app.core.util.formatRecordTime
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.ui.component.DailyPageScaffold
 import com.percontext.app.domain.recording.RecordingSession
+import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
 import com.percontext.app.ui.theme.LocalColor
 import com.percontext.app.ui.theme.PerContextTheme
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val timelineDate = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
 
 @Composable
 fun RecordRoute(
@@ -43,6 +59,11 @@ fun RecordRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDelete by remember { mutableStateOf<VoiceRecord?>(null) }
+    var copyId by rememberSaveable { mutableStateOf<String?>(null) }
+    val copyPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/mp4")) { uri ->
+        viewModel.saveRecordingCopy(copyId, uri?.toString())
+        copyId = null
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect(snackbarHostState::showSnackbar)
@@ -53,10 +74,26 @@ fun RecordRoute(
         snackbarHostState = snackbarHostState,
         onStartRecording = onStartRecording,
         onStopRecording = viewModel::stopRecording,
+        onRetrySave = viewModel::retryRecordingSave,
+        onSaveCopy = { recordId ->
+            if (copyId == null) {
+                copyId = recordId
+                try {
+                    copyPicker.launch("DailyM录音.m4a")
+                } catch (_: Exception) {
+                    copyId = null
+                    viewModel.copyPickerFailed()
+                }
+            }
+        },
         onTogglePlayback = viewModel::togglePlayback,
         onSeekPlayback = viewModel::seekPlayback,
         onRequestTranscription = viewModel::requestTranscription,
+        onCancelTranscription = viewModel::cancelTranscription,
         onRequestDelete = { pendingDelete = it },
+        onLoadMore = viewModel::loadMore,
+        loadAudioSize = viewModel::audioSize,
+        loadTranscript = viewModel::transcriptText,
         onOpenSettings = onOpenSettings,
     )
 
@@ -82,22 +119,43 @@ fun RecordScreen(
     onSeekPlayback: (String, Float) -> Unit,
     onRequestTranscription: (VoiceRecord) -> Unit,
     onRequestDelete: (VoiceRecord) -> Unit,
+    onLoadMore: () -> Unit = {},
+    loadAudioSize: suspend (VoiceRecord) -> Long? = { null },
+    loadTranscript: suspend (String) -> String? = { null },
     onOpenSettings: () -> Unit = {},
+    onRetrySave: (String) -> Unit = {},
+    onSaveCopy: (String) -> Unit = {},
+    onCancelTranscription: (String) -> Unit = {},
 ) {
     val recordsListState = rememberLazyListState()
+    val zone = ZoneId.systemDefault()
+    val recordsByDay = remember(state.records, zone) {
+        state.records.groupBy { Instant.ofEpochMilli(it.createdAtMillis).atZone(zone).toLocalDate() }
+    }
     val firstRecordId = state.records.firstOrNull()?.id
     var previousFirstRecordId by remember { mutableStateOf(firstRecordId) }
-    var previousRecordCount by remember { mutableIntStateOf(state.records.size) }
+    var previousRecordCount by remember { mutableIntStateOf(state.totalCount) }
     var openedTranscript by remember { mutableStateOf<VoiceRecord?>(null) }
 
-    LaunchedEffect(firstRecordId, state.records.size) {
+    val firstPendingId = state.pendingSaves.firstOrNull()?.recordId
+    var previousPendingId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(firstPendingId) {
+        if (firstPendingId != null && firstPendingId != previousPendingId &&
+            (previousPendingId == null || state.pendingSaves.any { it.recordId == previousPendingId })
+        ) {
+            recordsListState.scrollToItem(0)
+        }
+        previousPendingId = firstPendingId
+    }
+
+    LaunchedEffect(firstRecordId, state.totalCount) {
         val newRecordInserted = previousFirstRecordId != null &&
             firstRecordId != previousFirstRecordId &&
-            state.records.size > previousRecordCount
+            state.totalCount > previousRecordCount
         if (newRecordInserted) recordsListState.scrollToItem(0)
 
         previousFirstRecordId = firstRecordId
-        previousRecordCount = state.records.size
+        previousRecordCount = state.totalCount
     }
 
     DailyPageScaffold(
@@ -108,9 +166,10 @@ fun RecordScreen(
             RecordingHero(
                 session = state.recordingSession,
                 inputLevel = state.recordingInputLevel,
+                panelHeight = metrics.panelHeight,
                 onStartRecording = onStartRecording,
                 onStopRecording = onStopRecording,
-                modifier = Modifier.fillMaxWidth().heightIn(min = metrics.contentHeight)
+                modifier = Modifier.fillMaxWidth().heightIn(min = metrics.panelHeight)
                     .testTag("recording_controls"),
             )
         },
@@ -118,8 +177,8 @@ fun RecordScreen(
             LazyColumn(
                 state = recordsListState,
                 modifier = modifier.testTag("recent_records_list"),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 item(key = "recent_header") {
                     Row(
@@ -135,26 +194,76 @@ fun RecordScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "${state.records.size} 条",
+                            text = "${state.totalCount} 条",
                             color = LocalColor,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
-                if (state.records.isEmpty()) {
+                items(state.pendingSaves, key = { "pending_${it.recordId}" }) { save ->
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            "录音待保存 · ${formatDuration(save.durationMillis)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkColor,
+                        )
+                        Text(
+                            formatRecordDate(save.startedAtMillis),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalColor,
+                        )
+                        if (save.audioLocation.startsWith("content://")) {
+                            Text(
+                                "系统可能清理未发布的录音，请尽快重试或另存。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LocalColor,
+                            )
+                        }
+                        Row {
+                            TextButton(onClick = { onRetrySave(save.recordId) }) { Text("重试保存") }
+                            TextButton(onClick = { onSaveCopy(save.recordId) }) { Text("另存一份") }
+                        }
+                    }
+                }
+                if (state.records.isEmpty() && state.pendingSaves.isEmpty()) {
                     item(key = "empty_timeline") { EmptyTimeline() }
                 } else {
-                    items(state.records, key = VoiceRecord::id) { record ->
-                        RecordingCard(
-                            record = record,
-                            playback = state.playback,
-                            onTogglePlayback = { onTogglePlayback(record) },
-                            onSeekPlayback = { onSeekPlayback(record.id, it) },
-                            onRequestTranscription = { onRequestTranscription(record) },
-                            onRequestDelete = { onRequestDelete(record) },
-                            onOpenTranscript = { openedTranscript = record },
-                        )
+                    recordsByDay.forEach { (day, records) ->
+                        item(key = "day_$day") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = day.format(timelineDate),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = LocalColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                HorizontalDivider(Modifier.weight(1f), color = HairlineColor)
+                            }
+                        }
+                        items(records, key = VoiceRecord::id) { record ->
+                            RecordingCard(
+                                record = record,
+                                time = formatRecordTime(record.createdAtMillis, zone),
+                                playback = state.playback,
+                                loadAudioSize = loadAudioSize,
+                                onTogglePlayback = { onTogglePlayback(record) },
+                                onSeekPlayback = { onSeekPlayback(record.id, it) },
+                                onRequestTranscription = { onRequestTranscription(record) },
+                                onCancelTranscription = { onCancelTranscription(record.id) },
+                                onRequestDelete = { onRequestDelete(record) },
+                                onOpenTranscript = { openedTranscript = record },
+                            )
+                        }
+                    }
+                    if (state.records.size < state.totalCount) {
+                        item(key = "more_records") {
+                            LaunchedEffect(state.records.size) { onLoadMore() }
+                            Text("正在加载更早的记录…", color = LocalColor)
+                        }
                     }
                 }
             }
@@ -163,7 +272,9 @@ fun RecordScreen(
 
     openedTranscript?.let { record ->
         TranscriptDialog(
-            record = record,
+            recordId = record.id,
+            createdAtMillis = record.createdAtMillis,
+            loadTranscript = loadTranscript,
             onDismiss = { openedTranscript = null },
         )
     }
@@ -183,7 +294,6 @@ private fun RecordScreenPreview() {
                         audioLocation = "/recordings/record_preview.m4a",
                         audioCodec = "AAC-LC/M4A",
                         status = RecordStatus.RECORDED,
-                        fileSizeBytes = 1_024_000L,
                     ),
                 ),
             ),

@@ -70,6 +70,29 @@ class DataStoreLlmSettingsRepositoryTest {
     }
 
     @Test
+    fun `an unreadable saved key requires setup until it can be used again`() = runTest {
+        val store = PreferenceDataStoreFactory.create(
+            scope = backgroundScope,
+            produceFile = { File(temporaryFolder.root, "unreadable.preferences_pb") },
+        )
+        DataStoreLlmSettingsRepository(store, ReversingSecretCipher).save("deepseek", "old-key")
+        val rotated = object : SecretCipher by ReversingSecretCipher {
+            override fun decrypt(secret: EncryptedSecret): ByteArray {
+                val bytes = ReversingSecretCipher.decrypt(secret)
+                check(bytes.decodeToString() != "old-key")
+                return bytes
+            }
+        }
+        val repository = DataStoreLlmSettingsRepository(store, rotated)
+
+        assertFalse(repository.current().hasApiKey)
+        assertEquals(null, repository.connection().apiKey)
+        repository.save("deepseek", "new-key")
+        assertTrue(repository.current().hasApiKey)
+        assertEquals("new-key", repository.connection().apiKey)
+    }
+
+    @Test
     fun `blank key keeps the previously encrypted provider key`() = runTest {
         val repository = DataStoreLlmSettingsRepository(
             dataStore = PreferenceDataStoreFactory.create(

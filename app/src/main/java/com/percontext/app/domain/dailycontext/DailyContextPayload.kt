@@ -1,5 +1,6 @@
 package com.percontext.app.domain.dailycontext
 
+import com.percontext.app.domain.llm.LlmConnection
 import com.percontext.app.domain.llm.LlmMessage
 import com.percontext.app.domain.llm.LlmMessageRole
 import com.percontext.app.domain.llm.LlmRequest
@@ -146,18 +147,24 @@ data class ParsedDailyContext(
 
 class InvalidDailyContextResponseException : IllegalArgumentException("Invalid daily context JSON")
 
-fun dailyContextInputFingerprint(sources: List<DailyContextSource>): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    sources.forEach { source ->
+fun dailyContextInputFingerprint(sources: List<DailyContextSource>): String =
+    fingerprint(sources.asSequence().flatMap { source ->
         listOf(
             source.recordId,
             source.transcriptId,
             source.recordedAtMillis.toString(),
             source.text,
-        ).forEach { part ->
-            digest.update(part.toByteArray(Charsets.UTF_8))
-            digest.update(0)
-        }
+        )
+    })
+
+internal fun LlmConnection.providerFingerprint(): String =
+    fingerprint(sequenceOf(preset.id, configuration.baseUrl, configuration.model))
+
+private fun fingerprint(parts: Sequence<String>): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    parts.forEach { part ->
+        digest.update(part.toByteArray(Charsets.UTF_8))
+        digest.update(0)
     }
     return digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
 }
