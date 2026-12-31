@@ -95,7 +95,7 @@ fun ReviewRoute(
             transcript = recordViewModel::transcriptText,
         )
     }
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val state = viewModel.uiState.collectAsStateWithLifecycle().value
     val regenerationConfirmation by
         viewModel.regenerationConfirmation.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -123,7 +123,7 @@ fun ReviewRoute(
         onPreviousMonth = viewModel::previousMonth,
         onNextMonth = viewModel::nextMonth,
         onSelectDay = viewModel::selectDay,
-        onRequestDailyContext = { viewModel.requestDailyContext(state.selectedDayKey, state.zoneId) },
+        onRequestDailyContext = { viewModel.requestDailyContext(state) },
         recordingActions = recordingActions,
         onOpenRecorder = onOpenRecorder,
         onOpenSettings = onOpenSettings,

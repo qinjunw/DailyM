@@ -1,9 +1,9 @@
 package com.percontext.app.feature.review
 
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextRevision
-import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordingSummary
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +26,6 @@ interface ReviewFeatureGateway {
     suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,
-        confirmedScope: DailyContextScope? = null,
+        approval: DailyContextApproval,
     ): DailyContextRequestResult
 }

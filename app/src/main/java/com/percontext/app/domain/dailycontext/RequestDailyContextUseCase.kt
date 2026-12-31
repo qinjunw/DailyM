@@ -15,7 +15,7 @@ class RequestDailyContextUseCase(
     suspend operator fun invoke(
         dayKey: String,
         zoneId: String,
-        confirmedScope: DailyContextScope? = null,
+        approval: DailyContextApproval,
     ): DailyContextRequestResult {
         val current = contextRepository.find(dayKey)
         if (current?.status == DailyContextStatus.QUEUED ||
@@ -36,18 +36,24 @@ class RequestDailyContextUseCase(
             inputFingerprint = dailyContextInputFingerprint(sources),
             providerFingerprint = connection.providerFingerprint(),
         )
-        val inputChanged = current?.content != null &&
-            (current.inputFingerprint != scope.inputFingerprint || current.zoneId != zoneId)
-        if (confirmedScope != scope &&
-            (confirmedScope != null || inputChanged || current?.failureCode?.requiresConfirmation == true)
-        ) {
+        val needsConfirmation = when (approval) {
+            is DailyContextScope -> approval != scope
+            is DailyContextSelection -> {
+                val changedSinceLastReview = current?.content != null &&
+                    (current.inputFingerprint != scope.inputFingerprint || current.zoneId != zoneId)
+                changedSinceLastReview || current?.failureCode?.requiresConfirmation == true ||
+                    approval.settings != connection.settings || sources.size != approval.recordIds.size ||
+                    sources.any { it.recordId !in approval.recordIds }
+            }
+        }
+        if (needsConfirmation) {
             return DailyContextRequestResult.ConfirmationRequired(
                 scope = scope,
                 sourceCount = sources.size,
                 providerName = connection.preset.displayName,
                 baseUrl = connection.configuration.baseUrl,
                 model = connection.configuration.model,
-                changedAgain = confirmedScope != null,
+                changedAgain = approval is DailyContextScope,
             )
         }
 

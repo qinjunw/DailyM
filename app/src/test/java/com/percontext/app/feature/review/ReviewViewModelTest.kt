@@ -1,11 +1,13 @@
 package com.percontext.app.feature.review
 
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
 import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
+import com.percontext.app.domain.dailycontext.DailyContextSelection
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.llm.LlmSettings
@@ -78,7 +80,14 @@ class ReviewViewModelTest {
             TranscriptStatus.NOT_REQUESTED,
             viewModel.uiState.value.selectedRecordings.first().transcriptStatus,
         )
+
+        val shown = viewModel.uiState.value
+        gateway.providerSettings.value = LlmSettings(hasApiKey = true)
+        viewModel.requestDailyContext(shown)
+        assertEquals(DailyContextSelection(setOf("record_1"), shown.providerSettings), gateway.requests.single().third)
     }
+
+    private val emptySelection = DailyContextSelection(emptySet(), LlmSettings())
 
     @Test
     fun `manual generation delegates the selected day and device zone`() = runTest {
@@ -89,11 +98,14 @@ class ReviewViewModelTest {
             MutableReviewTimeProvider(ReviewTimeSnapshot(instant, "Asia/Hong_Kong")),
         )
 
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { }
+        }
         viewModel.selectDay("2026-08-12")
-        viewModel.requestDailyContext()
+        viewModel.requestDailyContext(viewModel.uiState.value)
 
         assertEquals(
-            listOf(Triple("2026-08-12", "Asia/Hong_Kong", null)),
+            listOf(Triple("2026-08-12", "Asia/Hong_Kong", emptySelection)),
             gateway.requests,
         )
     }
@@ -120,11 +132,11 @@ class ReviewViewModelTest {
             MutableReviewTimeProvider(ReviewTimeSnapshot(instant, "Asia/Hong_Kong")),
         )
 
-        viewModel.requestDailyContext()
+        viewModel.requestDailyContext(viewModel.uiState.value)
 
         assertEquals(confirmation, viewModel.regenerationConfirmation.value)
         assertEquals(
-            listOf(Triple("2026-08-27", "Asia/Hong_Kong", null)),
+            listOf(Triple("2026-08-27", "Asia/Hong_Kong", emptySelection)),
             gateway.requests,
         )
 
@@ -137,7 +149,7 @@ class ReviewViewModelTest {
         assertEquals(null, viewModel.regenerationConfirmation.value)
         assertEquals(
             listOf(
-                Triple("2026-08-27", "Asia/Hong_Kong", null),
+                Triple("2026-08-27", "Asia/Hong_Kong", emptySelection),
                 Triple("2026-08-27", "Asia/Hong_Kong", scope),
                 Triple("2026-08-27", "Asia/Hong_Kong", changed.scope),
             ),
@@ -159,15 +171,15 @@ class ReviewViewModelTest {
             MutableReviewTimeProvider(reviewTime(2026, Calendar.AUGUST, 27, 12, 0, scope.zoneId)),
         )
 
-        viewModel.requestDailyContext()
+        viewModel.requestDailyContext(viewModel.uiState.value)
         viewModel.dismissRegenerationConfirmation()
         viewModel.confirmRegeneration(scope)
-        viewModel.requestDailyContext()
+        viewModel.requestDailyContext(viewModel.uiState.value)
         viewModel.selectDay("2026-08-28")
         viewModel.confirmRegeneration(scope)
 
         assertEquals(null, viewModel.regenerationConfirmation.value)
-        assertEquals(listOf(null, null), gateway.requests.map { it.third })
+        assertEquals(listOf(emptySelection, emptySelection), gateway.requests.map { it.third })
     }
 
     @Test
@@ -294,15 +306,16 @@ class ReviewViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect { }
         }
+        val stale = viewModel.uiState.value
         viewModel.selectDay("2026-08-22")
         assertEquals(null, viewModel.uiState.value.providerName)
         gateway.providerSettings.value = LlmSettings(hasApiKey = true)
         viewModel.onScreenResumed()
         assertEquals("2026-08-22", viewModel.uiState.value.selectedDayKey)
         assertEquals("DeepSeek", viewModel.uiState.value.providerName)
-        viewModel.requestDailyContext("2026-08-27", "Asia/Hong_Kong")
+        viewModel.requestDailyContext(stale)
         assertEquals(0, gateway.requests.size)
-        viewModel.requestDailyContext()
+        viewModel.requestDailyContext(viewModel.uiState.value)
         assertEquals("2026-08-22", gateway.requests.single().first)
         assertEquals(1, gateway.readMonths.size)
     }
@@ -477,16 +490,16 @@ private class FakeReviewGateway(
         ).onStart { beforeMonth() }
     }
 
-    val requests = mutableListOf<Triple<String, String, DailyContextScope?>>()
+    val requests = mutableListOf<Triple<String, String, DailyContextApproval>>()
 
     override suspend fun previousDailyContext(dayKey: String) = null
 
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,
-        confirmedScope: DailyContextScope?,
+        approval: DailyContextApproval,
     ): DailyContextRequestResult {
-        requests += Triple(dayKey, zoneId, confirmedScope)
+        requests += Triple(dayKey, zoneId, approval)
         return requestResults.removeFirstOrNull() ?: DailyContextRequestResult.QUEUED
     }
 }

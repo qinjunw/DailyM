@@ -1,5 +1,6 @@
 package com.percontext.app.domain.dailycontext
 
+import com.percontext.app.domain.llm.LlmSettings
 import java.util.UUID
 
 data class DailyContext(
@@ -56,12 +57,19 @@ enum class DailyContextStatus {
     FAILED,
 }
 
+sealed interface DailyContextApproval
+
+data class DailyContextSelection(
+    val recordIds: Set<String>,
+    val settings: LlmSettings,
+) : DailyContextApproval
+
 data class DailyContextScope(
     val dayKey: String,
     val zoneId: String,
     val inputFingerprint: String,
     val providerFingerprint: String,
-)
+) : DailyContextApproval
 
 data class DailyContextRequest(
     val scope: DailyContextScope,

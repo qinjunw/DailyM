@@ -20,8 +20,8 @@ import com.percontext.app.data.settings.createLlmSettingsRepository
 import com.percontext.app.domain.asr.RequestTranscriptionUseCase
 import com.percontext.app.domain.asr.TranscribeRecordUseCase
 import com.percontext.app.domain.asr.TranscriptionRequest
+import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextRequest
-import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.GenerateDailyContextUseCase
 import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
 import com.percontext.app.domain.llm.LlmProviderPresets
@@ -171,8 +171,8 @@ class AppContainer(
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,
-        confirmedScope: DailyContextScope?,
-    ) = requestDailyContextUseCase(dayKey, zoneId, confirmedScope)
+        approval: DailyContextApproval,
+    ) = requestDailyContextUseCase(dayKey, zoneId, approval)
 
     override suspend fun saveProviderSettings(providerId: String, apiKey: String?, baseUrl: String, model: String) =
         llmSettingsRepository.save(providerId, apiKey, baseUrl, model)

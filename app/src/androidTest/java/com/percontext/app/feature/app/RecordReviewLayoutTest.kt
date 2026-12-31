@@ -45,9 +45,9 @@ import com.percontext.app.domain.appearance.AppearanceSettings
 import com.percontext.app.domain.appearance.AppearanceSettingsRepository
 import com.percontext.app.domain.appearance.ThemeMode
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
-import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
@@ -679,7 +679,7 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,
-        confirmedScope: DailyContextScope?,
+        approval: DailyContextApproval,
     ): DailyContextRequestResult {
         reviewRequests += dayKey
         return DailyContextRequestResult.QUEUED

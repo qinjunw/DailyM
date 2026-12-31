@@ -39,13 +39,13 @@ class DailyContextUseCasesTest {
 
         assertEquals(
             DailyContextRequestResult.NO_TRANSCRIPTS,
-            useCase("2026-08-27", "Asia/Hong_Kong"),
+            useCase(DAY, ZONE, selection()),
         )
 
         sourceRepository.sources = listOf(source())
         assertEquals(
             DailyContextRequestResult.MISSING_API_KEY,
-            useCase("2026-08-27", "Asia/Hong_Kong"),
+            useCase(DAY, ZONE, selection()),
         )
         assertEquals(0, enqueued)
         assertNull(contextRepository.value)
@@ -67,11 +67,11 @@ class DailyContextUseCasesTest {
 
         assertEquals(
             DailyContextRequestResult.QUEUED,
-            useCase("2026-08-27", "Asia/Hong_Kong"),
+            useCase(DAY, ZONE, selection()),
         )
         assertEquals(
             DailyContextRequestResult.ALREADY_RUNNING,
-            useCase("2026-08-27", "Asia/Hong_Kong"),
+            useCase(DAY, ZONE, selection()),
         )
         assertEquals(1, enqueued)
         assertEquals(DailyContextStatus.QUEUED, contextRepository.value?.status)
@@ -102,7 +102,7 @@ class DailyContextUseCasesTest {
             scheduler = DailyContextScheduler { enqueued++ },
         )
 
-        val confirmation = useCase("2026-08-27", "Asia/Hong_Kong") as ConfirmationRequired
+        val confirmation = useCase(DAY, ZONE, selection("record_new")) as ConfirmationRequired
         assertEquals(DailyContextStatus.SUCCEEDED, contextRepository.value?.status)
         assertEquals(0, enqueued)
 
@@ -137,7 +137,7 @@ class DailyContextUseCasesTest {
 
         assertEquals(
             DailyContextRequestResult.NO_TRANSCRIPTS,
-            useCase("2026-08-27", "Asia/Hong_Kong"),
+            useCase(DAY, ZONE, selection()),
         )
         assertEquals(previous.content, contextRepository.value?.content)
         assertEquals(DailyContextStatus.SUCCEEDED, contextRepository.value?.status)
@@ -257,7 +257,7 @@ class DailyContextUseCasesTest {
             sourceRepository,
             FakeSettingsRepository(hasKey = true),
             scheduler = DailyContextScheduler { enqueued++ },
-        )("2026-08-27", "Asia/Hong_Kong")
+        )(DAY, ZONE, selection())
 
         assertEquals(DailyContextRequestResult.QUEUED, requestResult)
         assertEquals(1, enqueued)
@@ -320,11 +320,11 @@ class DailyContextUseCasesTest {
             settings,
             DailyContextScheduler { queue.add(it) },
         )
-        assertEquals(DailyContextRequestResult.QUEUED, request(day, zone))
+        assertEquals(DailyContextRequestResult.QUEUED, request(day, zone, selection("A")))
         generate(queue.removeAt(0))
         assertTrue(payloads.single().contains(a.text))
         assertEquals("original", contexts.find(day)?.content?.title)
-        assertEquals(DailyContextRequestResult.QUEUED, request(day, zone))
+        assertEquals(DailyContextRequestResult.QUEUED, request(day, zone, selection("A")))
 
         sources.sources = listOf(a, b)
         val failure = runCatching { generate(queue.removeAt(0)) }.exceptionOrNull()
@@ -336,7 +336,7 @@ class DailyContextUseCasesTest {
         assertEquals(DailyContextStatus.FAILED, contexts.find(day)?.status)
         assertEquals(DailyContextFailureCode.SOURCES_CHANGED, contexts.find(day)?.failureCode)
 
-        val retry = request(day, zone) as ConfirmationRequired
+        val retry = request(day, zone, selection("A", "B")) as ConfirmationRequired
         assertTrue(queue.isEmpty())
         assertEquals(2, retry.sourceCount)
         assertEquals(DailyContextRequestResult.QUEUED, request(day, zone, retry.scope))
@@ -344,6 +344,37 @@ class DailyContextUseCasesTest {
         assertEquals(2, payloads.size)
         assertTrue(payloads.last().contains(b.text))
         assertEquals("replacement", contexts.find(day)?.content?.title)
+    }
+
+    @Test
+    fun `first submission never silently adds or substitutes a recording after the tap`() = runTest {
+        for (actual in listOf(listOf(source(), source("extra")), listOf(source("replacement")))) {
+            val delivery = Delivery()
+            val shown = delivery.visible()
+            delivery.sources.sources = actual
+            val result = delivery.request(DAY, ZONE, shown)
+            assertTrue(result is ConfirmationRequired)
+            assertEquals(actual.size, (result as ConfirmationRequired).sourceCount)
+            assertTrue(delivery.queue.isEmpty())
+            assertNull(delivery.contexts.value)
+            delivery.generate(delivery.enqueue(result.scope))
+            assertEquals(actual.map { it.recordId }.toSet(), delivery.contexts.savedSources.map { it.recordId }.toSet())
+            assertEquals(1, delivery.sent.size)
+        }
+    }
+
+    @Test
+    fun `a new endpoint or model before the initial enqueue requires approval`() = runTest {
+        val delivery = Delivery()
+        delivery.settings.save("custom", "test", "https://first.example/v1", "model-one")
+        val shown = delivery.visible()
+        delivery.settings.save("custom", "test", "https://second.example/v1", "model-two")
+        val result = delivery.request(DAY, ZONE, shown)
+        assertTrue(result is ConfirmationRequired)
+        assertEquals("https://second.example/v1", (result as ConfirmationRequired).baseUrl)
+        assertEquals("model-two", result.model)
+        assertTrue(delivery.queue.isEmpty())
+        assertNull(delivery.contexts.value)
     }
 
     @Test
@@ -361,9 +392,9 @@ class DailyContextUseCasesTest {
 
             delivery.assertStopped(queued, DailyContextFailureCode.SOURCES_CHANGED)
             if (changed.isEmpty()) {
-                assertEquals(DailyContextRequestResult.NO_TRANSCRIPTS, delivery.request(DAY, ZONE))
+                assertEquals(DailyContextRequestResult.NO_TRANSCRIPTS, delivery.request(DAY, ZONE, delivery.visible()))
             } else {
-                assertTrue(delivery.request(DAY, ZONE) is ConfirmationRequired)
+                assertTrue(delivery.request(DAY, ZONE, delivery.visible()) is ConfirmationRequired)
             }
             assertTrue(delivery.queue.isEmpty())
         }
@@ -384,7 +415,7 @@ class DailyContextUseCasesTest {
             delivery.settings.save(changed.providerId, "second-key", changed.baseUrl, changed.model)
 
             delivery.assertStopped(queued, DailyContextFailureCode.PROVIDER_CHANGED)
-            val confirmation = delivery.request(DAY, ZONE) as ConfirmationRequired
+            val confirmation = delivery.request(DAY, ZONE, delivery.visible()) as ConfirmationRequired
             assertTrue(delivery.queue.isEmpty())
             delivery.generate(delivery.enqueue(confirmation.scope))
 
@@ -428,7 +459,7 @@ class DailyContextUseCasesTest {
         val delivery = Delivery()
         delivery.generate(delivery.enqueue())
         delivery.sources.sources = listOf(source("new-record"))
-        val first = delivery.request(DAY, ZONE) as ConfirmationRequired
+        val first = delivery.request(DAY, ZONE, delivery.visible()) as ConfirmationRequired
         delivery.sources.sources = listOf(source())
         val second = delivery.request(DAY, ZONE, first.scope) as ConfirmationRequired
         assertTrue(second.changedAgain)
@@ -449,7 +480,7 @@ class DailyContextUseCasesTest {
             val request = delivery.enqueue()
             val scope = request.scope.copy(inputFingerprint = input, providerFingerprint = provider)
             delivery.assertStopped(request.copy(scope = scope), DailyContextFailureCode.UNCONFIRMED)
-            assertTrue(delivery.request(DAY, ZONE) is ConfirmationRequired)
+            assertTrue(delivery.request(DAY, ZONE, delivery.visible()) is ConfirmationRequired)
             assertTrue(delivery.queue.isEmpty())
         }
     }
@@ -462,7 +493,7 @@ class DailyContextUseCasesTest {
             queued.complete(Unit)
             awaitCancellation()
         }
-        val running = launch { delivery.request(DAY, ZONE) }
+        val running = launch { delivery.request(DAY, ZONE, delivery.visible()) }
         queued.await()
         running.cancel()
         running.join()
@@ -561,7 +592,7 @@ class DailyContextUseCasesTest {
             if (++reads == 2) bothReading.complete(Unit)
             bothReading.await()
         }
-        val requests = List(2) { async { delivery.request(DAY, ZONE) } }
+        val requests = List(2) { async { delivery.request(DAY, ZONE, delivery.visible()) } }
 
         assertEquals(
             setOf(DailyContextRequestResult.QUEUED, DailyContextRequestResult.ALREADY_RUNNING),
@@ -590,8 +621,11 @@ class DailyContextUseCasesTest {
             settings,
         )
 
+        suspend fun visible() =
+            DailyContextSelection(sources.sources.mapTo(mutableSetOf()) { it.recordId }, settings.current())
+
         suspend fun enqueue(confirmation: DailyContextScope? = null): DailyContextRequest {
-            assertEquals(DailyContextRequestResult.QUEUED, request(DAY, ZONE, confirmation))
+            assertEquals(DailyContextRequestResult.QUEUED, request(DAY, ZONE, confirmation ?: visible()))
             return queue.removeAt(0)
         }
 
@@ -606,6 +640,11 @@ class DailyContextUseCasesTest {
     private companion object {
         const val DAY = "2026-08-27"
         const val ZONE = "Asia/Hong_Kong"
+
+        fun selection(vararg ids: String) = DailyContextSelection(
+            ids.toSet().ifEmpty { setOf("record_1") },
+            LlmSettings(hasApiKey = true),
+        )
 
         fun scope(sources: List<DailyContextSource> = listOf(source())) = DailyContextScope(
             dayKey = "2026-08-27",

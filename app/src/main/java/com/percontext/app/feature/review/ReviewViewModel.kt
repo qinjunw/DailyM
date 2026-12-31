@@ -3,13 +3,16 @@ package com.percontext.app.feature.review
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
 import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
+import com.percontext.app.domain.dailycontext.DailyContextSelection
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.llm.LlmProviderPresets
+import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import java.io.OutputStream
@@ -40,13 +43,30 @@ data class ReviewUiState(
     val month: CalendarMonth,
     val days: List<ReviewCalendarDay>,
     val selectedDayKey: String,
-    val selectedTranscriptCount: Int,
     val selectedRecordings: List<RecordingSummary>,
     val selectedContext: DailyContext?,
-    val providerName: String? = null,
+    val providerSettings: LlmSettings = LlmSettings(),
     val todayDayKey: String,
     val zoneId: String,
-)
+) {
+    val selection = DailyContextSelection(
+        recordIds = selectedRecordings.asSequence()
+            .filter { it.transcriptStatus == TranscriptStatus.SUCCEEDED }
+            .map { it.recordId }
+            .toSet(),
+        settings = providerSettings,
+    )
+    val selectedTranscriptCount: Int get() = selection.recordIds.size
+    val providerName: String?
+        get() {
+            val provider = LlmProviderPresets.find(providerSettings.providerId)
+            return when {
+                !providerSettings.hasApiKey || provider == null -> null
+                provider == LlmProviderPresets.custom -> "自定义服务"
+                else -> provider.displayName
+            }
+        }
+}
 
 data class ReviewTimeSnapshot(
     val epochMillis: Long,
@@ -126,7 +146,6 @@ class ReviewViewModel(
                     month = month,
                     days = days,
                     selectedDayKey = calendar.selectedDayKey,
-                    selectedTranscriptCount = selected.count { it.transcriptStatus == TranscriptStatus.SUCCEEDED },
                     selectedRecordings = selected,
                     selectedContext = context,
                     todayDayKey = calendar.todayDayKey,
@@ -135,13 +154,7 @@ class ReviewViewModel(
             }
         }
         .combine(gateway.providerSettings) { state, settings ->
-            val provider = LlmProviderPresets.find(settings.providerId)
-            val name = when {
-                !settings.hasApiKey || provider == null -> null
-                provider == LlmProviderPresets.custom -> "自定义服务"
-                else -> provider.displayName
-            }
-            state.copy(providerName = name)
+            state.copy(providerSettings = settings)
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -149,7 +162,6 @@ class ReviewViewModel(
                 month = calendarState.value.month,
                 days = calendarState.value.month.cells().map { ReviewCalendarDay(it, 0, false) },
                 selectedDayKey = calendarState.value.selectedDayKey,
-                selectedTranscriptCount = 0,
                 selectedRecordings = emptyList(),
                 selectedContext = null,
                 todayDayKey = calendarState.value.todayDayKey,
@@ -212,13 +224,10 @@ class ReviewViewModel(
         }
     }
 
-    fun requestDailyContext(
-        dayKey: String = calendarState.value.selectedDayKey,
-        zoneId: String = calendarState.value.zoneId,
-    ) {
+    fun requestDailyContext(visible: ReviewUiState) {
         val current = calendarState.value
-        if (dayKey != current.selectedDayKey || zoneId != current.zoneId) return
-        enqueueDailyContext(dayKey, zoneId)
+        if (visible.selectedDayKey != current.selectedDayKey || visible.zoneId != current.zoneId) return
+        enqueueDailyContext(visible.selectedDayKey, visible.zoneId, visible.selection)
     }
 
     fun confirmRegeneration(scope: DailyContextScope) {
@@ -234,11 +243,11 @@ class ReviewViewModel(
     private fun enqueueDailyContext(
         dayKey: String,
         zoneId: String,
-        confirmedScope: DailyContextScope? = null,
+        approval: DailyContextApproval,
     ) {
         viewModelScope.launch {
             try {
-                when (val result = gateway.requestDailyContext(dayKey, zoneId, confirmedScope)) {
+                when (val result = gateway.requestDailyContext(dayKey, zoneId, approval)) {
                     DailyContextRequestResult.QUEUED -> Unit
                     is ConfirmationRequired -> {
                         val current = calendarState.value

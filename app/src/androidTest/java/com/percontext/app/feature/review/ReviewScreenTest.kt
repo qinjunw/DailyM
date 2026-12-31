@@ -57,6 +57,7 @@ import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.dailycontext.revision
+import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.feature.app.LayoutFixture
@@ -132,7 +133,7 @@ class ReviewScreenTest {
     fun untranscribedRecordingsOfferRetryAndCancellationBeforeSetupOrGeneration() {
         val events = mutableListOf<String>()
         val pending = RecordingSummary("a", 1_777_777_002_000L, 120_000L, TranscriptStatus.NO_SPEECH)
-        val state = mutableStateOf(reviewState(listOf(pending)).copy(providerName = null))
+        val state = mutableStateOf(reviewState(listOf(pending)).copy(providerSettings = LlmSettings()))
         val actions = DayRecordingActions(
             transcribe = { id, _ -> events += "retry:$id" },
             cancel = { events += "cancel:$it" },
@@ -165,7 +166,7 @@ class ReviewScreenTest {
         val partial = reviewState(
             listOf(pending, pending.copy(recordId = "b", transcriptStatus = TranscriptStatus.SUCCEEDED)),
         )
-        composeRule.runOnIdle { state.value = partial.copy(providerName = null) }
+        composeRule.runOnIdle { state.value = partial.copy(providerSettings = LlmSettings()) }
         composeRule.onNodeWithText("设置模型服务").performScrollTo().performClick()
         composeRule.runOnIdle { state.value = partial }
         composeRule.onNodeWithText("2 段录音 · 生成时发送 1 条转写").performScrollTo().assertIsDisplayed()
@@ -267,7 +268,7 @@ class ReviewScreenTest {
                 PerContextTheme(theme = AppTheme.SEA_SALT, darkTheme = true) {
                     Box(Modifier.width(360.dp).height(480.dp)) {
                         ReviewScreen(
-                            state = reviewState(emptyList()).copy(selectedTranscriptCount = 1),
+                            state = reviewState(listOf(transcribed)),
                             snackbarHostState = SnackbarHostState(),
                             onPreviousMonth = {},
                             onNextMonth = {},
@@ -495,10 +496,7 @@ class ReviewScreenTest {
         composeRule.setContent {
             PerContextTheme {
                 ReviewScreen(
-                    state = reviewState(emptyList()).copy(
-                        selectedContext = context.value,
-                        selectedTranscriptCount = 1,
-                    ),
+                    state = reviewState(listOf(transcribed)).copy(selectedContext = context.value),
                     snackbarHostState = SnackbarHostState(),
                     onPreviousMonth = {},
                     onNextMonth = {},
@@ -559,6 +557,8 @@ class ReviewScreenTest {
         composeRule.runOnIdle { assertTrue(confirmed == scope) }
     }
 
+    private val transcribed = RecordingSummary("a", 1_777_777_002_000L, 30_000L, TranscriptStatus.SUCCEEDED)
+
     private fun reviewState(recordings: List<RecordingSummary>): ReviewUiState {
         val month = CalendarMonth(2026, Calendar.AUGUST)
         return ReviewUiState(
@@ -571,10 +571,7 @@ class ReviewScreenTest {
                 )
             },
             selectedDayKey = "2026-08-27",
-            providerName = "DeepSeek",
-            selectedTranscriptCount = recordings.count {
-                it.transcriptStatus == TranscriptStatus.SUCCEEDED
-            },
+            providerSettings = LlmSettings(hasApiKey = true),
             selectedRecordings = recordings,
             selectedContext = null,
             todayDayKey = "2026-08-28",
