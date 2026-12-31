@@ -3,6 +3,7 @@ package com.percontext.app.domain.asr
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal class SingleSessionAsrProvider<S : AutoCloseable>(
@@ -18,6 +20,7 @@ internal class SingleSessionAsrProvider<S : AutoCloseable>(
     private val idleScope: CoroutineScope,
     private val recognize: suspend (String, suspend () -> S) -> TranscriptResult,
 ) : AsrProvider {
+    private val transcriptionMutex = Mutex()
     private val sessionMutex = Mutex()
     private var idleRelease: Job? = null
     private var session: S? = null
@@ -25,12 +28,21 @@ internal class SingleSessionAsrProvider<S : AutoCloseable>(
     override suspend fun transcribe(
         audioLocation: String,
         onReady: suspend () -> Unit,
-    ): TranscriptResult = sessionMutex.withLock {
-        cancelIdleRelease()
+    ): TranscriptResult = transcriptionMutex.withLock {
+        var holdsSessionLock = false
+
+        suspend fun claimSession() {
+            if (holdsSessionLock) return
+            sessionMutex.lock()
+            holdsSessionLock = true
+            cancelIdleRelease()
+        }
+
         try {
-            awaitRecordingIdle()
+            recordingSession.first(RecordingSession::allowsAsrStart)
             var active: S? = null
             val result = recognize(audioLocation) {
+                claimSession()
                 active ?: acquireSession().also {
                     onReady()
                     currentCoroutineContext().ensureActive()
@@ -42,8 +54,13 @@ internal class SingleSessionAsrProvider<S : AutoCloseable>(
             scheduleIdleRelease()
             result
         } catch (failure: Throwable) {
-            closeSession()
+            withContext(NonCancellable) {
+                claimSession()
+                closeSession()
+            }
             throw failure
+        } finally {
+            if (holdsSessionLock) sessionMutex.unlock()
         }
     }
 

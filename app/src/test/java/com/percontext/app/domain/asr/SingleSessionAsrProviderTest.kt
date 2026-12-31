@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -58,6 +59,49 @@ class SingleSessionAsrProviderTest {
         assertEquals(1, closes)
         advanceTimeBy(10_001L)
         assertEquals(1, closes)
+    }
+
+    @Test
+    fun `the previous session can be released before the next recording needs it`() = runTest {
+        val recording = MutableStateFlow<RecordingSession>(RecordingSession.Idle)
+        val audibleWindow = Channel<Unit>()
+        var opens = 0
+        var closes = 0
+        val provider = SingleSessionAsrProvider(
+            recordingSession = recording,
+            idleScope = backgroundScope,
+            openSession = {
+                opens++
+                AutoCloseable { closes++ }
+            },
+        ) { location, acquire ->
+            if (location == "silent prefix") audibleWindow.receive()
+            acquire()
+            transcriptResult()
+        }
+        provider.transcribe("first")
+
+        suspend fun checkRelease(trigger: () -> Unit) {
+            val before = opens
+            val next = async { provider.transcribe("silent prefix") }
+            runCurrent()
+            assertEquals(before, opens)
+            assertEquals(before - 1, closes)
+            trigger()
+            runCurrent()
+            assertEquals(before, closes)
+            assertFalse(next.isCompleted)
+            recording.value = RecordingSession.Idle
+            audibleWindow.send(Unit)
+            assertEquals(transcriptResult(), next.await())
+            assertEquals(before + 1, opens)
+        }
+
+        checkRelease { advanceTimeBy(10_000L) }
+        checkRelease { provider.releaseIdleSession() }
+        checkRelease { recording.value = RecordingSession.Starting }
+        advanceTimeBy(10_001L)
+        assertEquals(opens, closes)
     }
 
     @Test

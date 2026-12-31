@@ -135,6 +135,55 @@ class SenseVoiceAsrProviderUnitTest {
     }
 
     @Test
+    fun `cancelling a full window waiting for recording releases the decoder before retry`() = runTest {
+        val recording = MutableStateFlow<RecordingSession>(RecordingSession.Idle)
+        val session = FakeRecognizerSession(ArrayDeque(listOf(transcript("好", 0L))))
+        var entered = 0
+        var exited = 0
+        var processing = 0
+        val decoder = object : PcmAudioDecoder {
+            override suspend fun decodeMono16Khz(
+                audioLocation: String,
+                onSamples: suspend (FloatArray) -> Unit,
+            ): PcmDecodeResult {
+                if (++entered == 1) recording.value = RecordingSession.Starting
+                try {
+                    onSamples(FloatArray(4) { 0.1f })
+                } finally {
+                    exited++
+                }
+                return PcmDecodeResult(16_000, 1, 4L)
+            }
+        }
+        val provider = SenseVoiceAsrProvider(
+            audioDecoder = decoder,
+            requireModelFiles = readyModelStore()::requireReady,
+            recordingSession = recording,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            sessionFactory = SenseVoiceRecognizerSessionFactory { session },
+            windowSampleCount = 4,
+        )
+
+        val first = launch { provider.transcribe("record") { processing++ } }
+        runCurrent()
+        assertEquals(1, entered)
+        assertEquals(0, exited)
+        first.cancelAndJoin()
+        assertEquals(1, exited)
+        assertEquals(0, processing)
+        assertTrue(session.receivedWindows.isEmpty())
+
+        val retry = async { provider.transcribe("record") { processing++ } }
+        runCurrent()
+        assertEquals(1, entered)
+        recording.value = RecordingSession.Idle
+        assertEquals("好", retry.await().text)
+        assertEquals(2, exited)
+        assertEquals(1, processing)
+        assertEquals(1, session.receivedWindows.size)
+    }
+
+    @Test
     fun `near silence skips a cached recognizer and closes it on the no speech result`() = runTest {
         val samples = FloatArray(8) { 0.1f }
         val session = FakeRecognizerSession(ArrayDeque(listOf(transcript("好", 0L), transcript("嗯。", 0L))))
