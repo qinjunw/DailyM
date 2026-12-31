@@ -20,6 +20,7 @@ import com.percontext.app.data.file.PendingAudioRecording
 import com.percontext.app.domain.recording.RecordingEvent
 import com.percontext.app.core.util.formatDuration
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,11 +34,7 @@ class RecordingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var applicationContainer: com.percontext.app.AppContainer
-    private var mediaRecorder: MediaRecorder? = null
-    private var pcmRecordingEngine: PcmAacRecordingEngine? = null
-    private val pcmRecordingSessions = PcmRecordingSessionRegistry()
-    private var pendingRecording: PendingAudioRecording? = null
-    private var startedAtMillis: Long = 0L
+    private var session: RecordingSessionOrchestrator? = null
     private var notificationJob: Job? = null
 
     override fun onCreate() {
@@ -51,7 +48,8 @@ class RecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startRecording()
-            ACTION_STOP -> stopRecording()
+            ACTION_STOP -> session?.requestStop(System.currentTimeMillis()) ?: stopSelf(startId)
+            else -> if (session == null) stopSelf(startId)
         }
         return START_NOT_STICKY
     }
@@ -60,223 +58,88 @@ class RecordingService : Service() {
 
     override fun onDestroy() {
         notificationJob?.cancel()
-        val pcmSession = pcmRecordingSessions.active
-        if (pcmSession != null) {
-            pcmSession.requestDestroy()
-        } else if (mediaRecorder != null) {
-            releaseRecorder()
-            applicationContainer.recordingSessionStore.dispatch(
-                RecordingEvent.Failed("录音被系统中断，原始文件已保留"),
-            )
-        }
+        session?.requestStop(System.currentTimeMillis())
         serviceScope.cancel()
         super.onDestroy()
     }
 
     private fun startRecording() {
-        if (mediaRecorder != null || pcmRecordingEngine != null) return
-
-        applicationContainer.recordingSessionStore.dispatch(RecordingEvent.StartRequested)
-        startMicrophoneForeground(buildNotification("正在准备录音"))
-
-        val recordId = "record_${UUID.randomUUID()}"
-        val target = runCatching {
-            applicationContainer.audioFileStore.createPendingRecording(recordId)
-        }.getOrElse { error ->
-            failStart(error)
+        if (session != null) return
+        if (!applicationContainer.recordingSessionStore.dispatch(RecordingEvent.StartRequested)) {
+            stopSelf()
+            return
+        }
+        try {
+            startMicrophoneForeground(buildNotification("正在准备录音"))
+        } catch (error: Exception) {
+            onRecordingEvent(RecordingEvent.Failed(error.toUserSafeRecordingError()))
             return
         }
 
+        val recording = RecordingSessionOrchestrator(
+            scope = serviceScope,
+            ioDispatcher = Dispatchers.IO,
+            createTarget = {
+                applicationContainer.audioFileStore.createPendingRecording("record_${UUID.randomUUID()}")
+            },
+            createEngine = ::createEngine,
+            persistStoppedRecording = applicationContainer.recordingWriter::store,
+            onEvent = ::onRecordingEvent,
+        )
+        session = recording
+        recording.start()
+    }
+
+    private fun createEngine(target: PendingAudioRecording): RecordingEngine {
         if (BuildConfig.DEBUG && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startPcmRecording(target)
-        } else {
-            startMediaRecorder(target)
+            return PcmAacRecordingEngine(
+                outputFileDescriptor = target.fileDescriptor,
+                onInputLevel = applicationContainer.recordingSessionStore::updateInputLevel,
+            )
         }
-    }
-
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
-    private fun startPcmRecording(target: PendingAudioRecording) {
-        val engine = PcmAacRecordingEngine(
-            outputFileDescriptor = target.fileDescriptor,
-            onInputLevel = applicationContainer.recordingSessionStore::updateInputLevel,
-        )
-        runCatching { engine.start() }
-            .onSuccess {
-                pcmRecordingEngine = engine
-                recordingStarted(target)
-                val recordingStartedAt = startedAtMillis
-                lateinit var session: PcmRecordingSessionOrchestrator
-                session = PcmRecordingSessionOrchestrator(
-                    engine = engine,
-                    target = target,
-                    scope = serviceScope,
-                    ioDispatcher = Dispatchers.IO,
-                    onSettling = { pcmRecordingSettling(session) },
-                    persistStoppedRecording = { pending, stoppedAt ->
-                        persistCompletedRecording(
-                            target = pending,
-                            startedAt = recordingStartedAt,
-                            stoppedAt = stoppedAt,
-                        )
-                    },
-                    onOutcome = { outcome ->
-                        handlePcmRecordingOutcome(outcome)
-                    },
-                )
-                pcmRecordingSessions.activate(session)
-            }
-            .onFailure { error ->
-                engine.release()
-                runCatching { target.discard() }
-                failStart(error)
-            }
-    }
-
-    private fun startMediaRecorder(target: PendingAudioRecording) {
         val recorder = createRecorder()
-        runCatching {
-            recorder.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioChannels(1)
-                setAudioSamplingRate(44_100)
-                setAudioEncodingBitRate(64_000)
-                setOutputFile(target.fileDescriptor)
-                prepare()
-                start()
+        return object : RecordingEngine {
+            override val failed = CompletableDeferred<Unit>()
+
+            override fun prepare() {
+                recorder.apply {
+                    setOnErrorListener { _, _, _ -> failed.complete(Unit) }
+                    setAudioSource(MediaRecorder.AudioSource.MIC)
+                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioChannels(1)
+                    setAudioSamplingRate(44_100)
+                    setAudioEncodingBitRate(64_000)
+                    setOutputFile(target.fileDescriptor)
+                    prepare()
+                }
             }
-        }.onSuccess {
-            mediaRecorder = recorder
-            recordingStarted(target)
-        }.onFailure { error ->
-            runCatching { recorder.release() }
-            runCatching { target.discard() }
-            failStart(error)
+
+            override fun start() = recorder.start()
+
+            override suspend fun stop() = recorder.stop()
+
+            override fun release() = recorder.release()
         }
     }
 
-    private fun recordingStarted(target: PendingAudioRecording) {
-        pendingRecording = target
-        startedAtMillis = System.currentTimeMillis()
-        applicationContainer.recordingSessionStore.dispatch(
-            RecordingEvent.Started(startedAtMillis),
-        )
-        startNotificationTicker()
-    }
-
-    private fun stopRecording() {
-        val pcmSession = pcmRecordingSessions.active
-        if (pcmSession != null) {
-            val stoppedAt = System.currentTimeMillis()
-            if (pcmSession.requestStop(stoppedAt)) {
-                applicationContainer.recordingSessionStore.dispatch(RecordingEvent.StopRequested)
-            }
-            return
-        }
-
-        val target = pendingRecording ?: return
-        val recorder = mediaRecorder
-        if (recorder == null) return
-        val startedAt = startedAtMillis
-        val stoppedAt = System.currentTimeMillis()
-
-        applicationContainer.recordingSessionStore.dispatch(RecordingEvent.StopRequested)
-        notificationJob?.cancel()
-        mediaRecorder = null
-        pendingRecording = null
-
-        val stopResult = runCatching {
-            val activeRecorder = checkNotNull(recorder)
-            activeRecorder.stop()
-            activeRecorder.release()
-        }
-        if (stopResult.isFailure) {
-            runCatching { recorder?.release() }
-            runCatching { target.publish() }
-            finishWithFailure("录音未能正常结束，原始文件已保留")
-            return
-        }
-
-        storeCompletedRecording(target, startedAt, stoppedAt)
-    }
-
-    private fun pcmRecordingSettling(session: PcmRecordingSession) {
-        if (!pcmRecordingSessions.clear(session)) return
-        notificationJob?.cancel()
-        pcmRecordingEngine = null
-        pendingRecording = null
-    }
-
-    private fun handlePcmRecordingOutcome(outcome: PcmRecordingSessionOutcome) {
-        when (outcome) {
-            is PcmRecordingSessionOutcome.Stopped -> {
-                applicationContainer.recordingSessionStore.dispatch(RecordingEvent.Stored)
-                finishService()
-            }
-
-            is PcmRecordingSessionOutcome.Failed -> {
-                finishWithFailure("录音采集失败，未保存不完整文件")
-            }
-
-            is PcmRecordingSessionOutcome.PublishFailed -> {
-                finishWithFailure("录音文件未能完成保存")
-            }
-
-            is PcmRecordingSessionOutcome.RepositoryFailed -> {
-                finishWithFailure("录音文件已保留，但本地记录写入失败")
-            }
-
-            is PcmRecordingSessionOutcome.Interrupted -> {
-                finishWithFailure("录音被系统中断，原始文件已保留")
+    private fun onRecordingEvent(event: RecordingEvent) {
+        applicationContainer.recordingSessionStore.dispatch(event)
+        when (event) {
+            RecordingEvent.StartRequested -> Unit
+            is RecordingEvent.Started -> startNotificationTicker(event.startedAtMillis)
+            RecordingEvent.StopRequested -> notificationJob?.cancel()
+            RecordingEvent.Stored, RecordingEvent.SavePending, is RecordingEvent.Failed -> {
+                session = null
+                if (serviceScope.isActive) {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
     }
 
-    private fun storeCompletedRecording(
-        target: PendingAudioRecording,
-        startedAt: Long,
-        stoppedAt: Long,
-    ) {
-        serviceScope.launch {
-            storeCompletedRecordingNow(target, startedAt, stoppedAt)
-        }
-    }
-
-    private suspend fun storeCompletedRecordingNow(
-        target: PendingAudioRecording,
-        startedAt: Long,
-        stoppedAt: Long,
-    ) {
-        when (persistCompletedRecording(target, startedAt, stoppedAt)) {
-            CompletedRecordingWriteResult.Stored -> {
-                applicationContainer.recordingSessionStore.dispatch(RecordingEvent.Stored)
-                finishService()
-            }
-
-            CompletedRecordingWriteResult.PublishFailed -> {
-                finishWithFailure("录音文件未能完成保存")
-            }
-
-            CompletedRecordingWriteResult.RepositoryFailed -> {
-                finishWithFailure("录音文件已保留，但本地记录写入失败")
-            }
-        }
-    }
-
-    private suspend fun persistCompletedRecording(
-        target: PendingAudioRecording,
-        startedAt: Long,
-        stoppedAt: Long,
-    ): CompletedRecordingWriteResult =
-        CompletedRecordingWriter(applicationContainer.voiceRecordRepository).store(
-            target = target,
-            startedAtMillis = startedAt,
-            stoppedAtMillis = stoppedAt,
-        )
-
-    private fun startNotificationTicker() {
-        notificationJob?.cancel()
+    private fun startNotificationTicker(startedAtMillis: Long) {
         notificationJob = serviceScope.launch {
             while (isActive) {
                 val elapsed = System.currentTimeMillis() - startedAtMillis
@@ -287,32 +150,6 @@ class RecordingService : Service() {
                 delay(1_000L)
             }
         }
-    }
-
-    private fun failStart(error: Throwable) {
-        applicationContainer.recordingSessionStore.dispatch(
-            RecordingEvent.Failed(error.toUserSafeRecordingError()),
-        )
-        finishService()
-    }
-
-    private fun finishWithFailure(reason: String) {
-        applicationContainer.recordingSessionStore.dispatch(RecordingEvent.Failed(reason))
-        finishService()
-    }
-
-    private fun finishService() {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    private fun releaseRecorder() {
-        val recorder = mediaRecorder
-        val target = pendingRecording
-        mediaRecorder = null
-        pendingRecording = null
-        runCatching { recorder?.release() }
-        runCatching { target?.publish() }
     }
 
     private fun startMicrophoneForeground(notification: Notification) {
@@ -385,10 +222,4 @@ class RecordingService : Service() {
         private const val NOTIFICATION_CHANNEL_ID = "active_recording"
         private const val NOTIFICATION_ID = 1001
     }
-}
-
-private fun Throwable.toUserSafeRecordingError(): String = when (this) {
-    is SecurityException -> "没有麦克风权限，无法开始录音"
-    is IllegalStateException -> "麦克风当前不可用"
-    else -> "无法开始录音，请稍后重试"
 }

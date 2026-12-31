@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -16,6 +17,38 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MediaStoreAudioFileStoreTest {
+    @Test
+    fun retryPublishesOnlyTheOriginalPendingRowAndAcceptsAnAlreadyPublishedRow() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = MediaStoreAudioFileStore(context.contentResolver)
+        val recordId = "record_${UUID.randomUUID()}"
+        val pending = store.createPendingRecording(recordId)
+        val location = pending.audioLocation
+        try {
+            val duplicate = ParcelFileDescriptor.dup(pending.fileDescriptor)
+            ParcelFileDescriptor.AutoCloseOutputStream(duplicate).use { it.write(byteArrayOf(1, 2, 3)) }
+            assertFalse(store.publishOwnedRecording("record_other", location))
+            assertFalse(store.publishOwnedRecording(recordId, "$location?other=1"))
+            assertTrue(store.publishOwnedRecording(recordId, location))
+            assertTrue(store.publishOwnedRecording(recordId, location))
+            assertEquals(3L, store.sizeOfOwnedFile(location))
+            context.contentResolver.query(
+                android.net.Uri.parse(location),
+                arrayOf(MediaStore.MediaColumns.IS_PENDING),
+                null,
+                null,
+                null,
+            )!!.use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+            }
+        } finally {
+            pending.discard()
+        }
+        assertFalse(store.publishOwnedRecording(recordId, location))
+    }
+
     @Test
     fun pendingRecordingPublishesInsidePerContextDownloadsDirectory() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)

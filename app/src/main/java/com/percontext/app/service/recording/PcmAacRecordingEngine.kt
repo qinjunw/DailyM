@@ -12,22 +12,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 
 internal class PcmAacRecordingEngine(
     private val outputFileDescriptor: FileDescriptor,
     private val onInputLevel: (Float) -> Unit,
-) : PcmRecordingEngine {
+) : RecordingEngine {
     private val stopRequested = AtomicBoolean(false)
     private val completion = CountDownLatch(1)
-    private val terminal = CompletableDeferred<PcmRecordingTerminalResult>()
+    override val failed = CompletableDeferred<Unit>()
     private var audioRecord: AudioRecord? = null
     private var inputShutdown: PcmInputShutdownRequester? = null
     private var captureThread: Thread? = null
     @Volatile
     private var captureFailure: Throwable? = null
-
-    override val terminalResult: Deferred<PcmRecordingTerminalResult> = terminal
 
     @SuppressLint("MissingPermission")
     @RequiresApi(Build.VERSION_CODES.O)
@@ -51,15 +48,15 @@ internal class PcmAacRecordingEngine(
             )
             .setBufferSizeInBytes(bufferSizeBytes)
             .build()
-        check(recorder.state == AudioRecord.STATE_INITIALIZED) {
-            "PCM input could not be initialized"
-        }
         val shutdown = PcmInputShutdownRequester(
             stopInput = { recorder.stop() },
             releaseInput = { recorder.release() },
         )
 
         val writer = try {
+            check(recorder.state == AudioRecord.STATE_INITIALIZED) {
+                "PCM input could not be initialized"
+            }
             AacM4aWriter(
                 outputFileDescriptor = outputFileDescriptor,
                 sampleRate = recorder.sampleRate,
@@ -178,10 +175,7 @@ internal class PcmAacRecordingEngine(
             runCatching { writer.close() }
                 .onFailure { if (captureFailure == null) captureFailure = it }
             completion.countDown()
-            terminal.complete(
-                captureFailure?.let(PcmRecordingTerminalResult::Failed)
-                    ?: PcmRecordingTerminalResult.Completed,
-            )
+            if (captureFailure != null) failed.complete(Unit)
         }
     }
 

@@ -6,6 +6,7 @@ import com.percontext.app.core.media.PlaybackController
 import com.percontext.app.core.media.PlaybackState
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
+import com.percontext.app.domain.recording.PendingSave
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,7 @@ data class RecordUiState(
     val recordingInputLevel: Float = 0f,
     val playback: PlaybackState = PlaybackState(),
     val totalCount: Int = records.size,
+    val pendingSaves: List<PendingSave> = emptyList(),
 )
 
 class RecordViewModel(
@@ -45,13 +47,15 @@ class RecordViewModel(
         gateway.recordingSession,
         gateway.recordingInputLevel,
         playbackController.state,
-    ) { window, session, inputLevel, playback ->
+        gateway.pendingSaves,
+    ) { window, session, inputLevel, playback, pendingSaves ->
         RecordUiState(
             records = window.records,
             recordingSession = session,
             recordingInputLevel = inputLevel,
             playback = playback,
             totalCount = window.totalCount,
+            pendingSaves = pendingSaves,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -82,6 +86,19 @@ class RecordViewModel(
     fun stopRecording() {
         runCatching { gateway.stopRecording() }
             .onFailure { mutableMessages.tryEmit("无法停止录音服务") }
+    }
+
+    fun retryRecordingSave(recordId: String) {
+        viewModelScope.launch {
+            val stored = try {
+                gateway.retryRecordingSave(recordId)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                false
+            }
+            mutableMessages.emit(if (stored) "录音已保存" else "保存失败，请检查原文件和存储空间后重试")
+        }
     }
 
     fun microphonePermissionDenied() {

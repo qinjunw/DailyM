@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 interface RecordingFeatureGateway {
+    val pendingSaves: Flow<List<PendingSave>>
     val recordingSession: StateFlow<RecordingSession>
     val recordingInputLevel: StateFlow<Float>
 
@@ -18,6 +19,8 @@ interface RecordingFeatureGateway {
     fun startRecording()
 
     fun stopRecording()
+
+    suspend fun retryRecordingSave(recordId: String): Boolean
 
     fun isTranscriptionAvailable(): Boolean
 

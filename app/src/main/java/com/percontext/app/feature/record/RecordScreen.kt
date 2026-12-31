@@ -1,6 +1,7 @@
 package com.percontext.app.feature.record
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +28,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.percontext.app.core.util.formatDuration
+import com.percontext.app.core.util.formatRecordDate
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.ui.component.DailyPageScaffold
@@ -53,6 +57,7 @@ fun RecordRoute(
         snackbarHostState = snackbarHostState,
         onStartRecording = onStartRecording,
         onStopRecording = viewModel::stopRecording,
+        onRetrySave = viewModel::retryRecordingSave,
         onTogglePlayback = viewModel::togglePlayback,
         onSeekPlayback = viewModel::seekPlayback,
         onRequestTranscription = viewModel::requestTranscription,
@@ -89,12 +94,17 @@ fun RecordScreen(
     loadAudioSize: suspend (VoiceRecord) -> Long? = { null },
     loadTranscript: suspend (String) -> String? = { null },
     onOpenSettings: () -> Unit = {},
+    onRetrySave: (String) -> Unit = {},
 ) {
     val recordsListState = rememberLazyListState()
     val firstRecordId = state.records.firstOrNull()?.id
     var previousFirstRecordId by remember { mutableStateOf(firstRecordId) }
     var previousRecordCount by remember { mutableIntStateOf(state.totalCount) }
     var openedTranscript by remember { mutableStateOf<VoiceRecord?>(null) }
+
+    LaunchedEffect(state.pendingSaves.firstOrNull()?.recordId) {
+        if (state.pendingSaves.isNotEmpty()) recordsListState.scrollToItem(0)
+    }
 
     LaunchedEffect(firstRecordId, state.totalCount) {
         val newRecordInserted = previousFirstRecordId != null &&
@@ -148,7 +158,27 @@ fun RecordScreen(
                         )
                     }
                 }
-                if (state.records.isEmpty()) {
+                items(state.pendingSaves, key = { "pending_${it.recordId}" }) { save ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "录音待保存 · ${formatDuration(save.durationMillis)}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = InkColor,
+                            )
+                            Text(
+                                formatRecordDate(save.startedAtMillis),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LocalColor,
+                            )
+                        }
+                        TextButton(onClick = { onRetrySave(save.recordId) }) { Text("重试保存") }
+                    }
+                }
+                if (state.records.isEmpty() && state.pendingSaves.isEmpty()) {
                     item(key = "empty_timeline") { EmptyTimeline() }
                 } else {
                     items(state.records, key = VoiceRecord::id) { record ->

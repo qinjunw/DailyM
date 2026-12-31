@@ -15,8 +15,22 @@ class FileAudioFileStore(
         check(recordingsDirectory.isDirectory) { "Recording path is not a directory" }
 
         val file = File(recordingsDirectory, "$recordId.m4a")
-        val descriptor = RandomAccessFile(file, "rw").apply { setLength(0L) }
+        check(file.createNewFile()) { "Recording file already exists" }
+        val descriptor = try {
+            RandomAccessFile(file, "rw")
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
+        }
         return FilePendingAudioRecording(recordId, file, descriptor)
+    }
+
+    override fun publishOwnedRecording(recordId: String, audioLocation: String): Boolean {
+        if (!recordId.startsWith(RECORD_ID_PREFIX) || !recordId.matches(SAFE_RECORD_ID)) return false
+        val file = ownedFile(audioLocation) ?: return false
+        return file.name == "$recordId.m4a" &&
+            audioLocation == File(recordingsDirectory, file.name).absolutePath &&
+            file.isFile && file.length() > 0L
     }
 
     override fun deleteOwnedFile(audioLocation: String): Boolean {

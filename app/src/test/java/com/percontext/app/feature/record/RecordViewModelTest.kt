@@ -5,6 +5,7 @@ import com.percontext.app.core.media.PlaybackState
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.VoiceRecord
+import com.percontext.app.domain.recording.PendingSave
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +90,24 @@ class RecordViewModelTest {
     }
 
     @Test
+    fun `retry uses the pending id and a failed retry stays available`() = runTest {
+        val gateway = FakeRecordingFeatureGateway()
+        val pending = PendingSave("record_2", "content://media/2", 100L, 250L)
+        gateway.pendingSaves.value = listOf(pending)
+        val viewModel = RecordViewModel(gateway, FakePlaybackController())
+        val message = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.messages.first()
+        }
+
+        viewModel.retryRecordingSave(viewModel.uiState.first { it.pendingSaves.isNotEmpty() }
+            .pendingSaves.single().recordId)
+
+        assertEquals(listOf("record_2"), gateway.retryRequests)
+        assertEquals(listOf(pending), viewModel.uiState.value.pendingSaves)
+        assertTrue(message.await().contains("保存失败"))
+    }
+
+    @Test
     fun `recording input level is exposed to the record screen state`() = runTest {
         val gateway = FakeRecordingFeatureGateway()
         val viewModel = RecordViewModel(gateway, FakePlaybackController())
@@ -117,6 +136,8 @@ private class FakeRecordingFeatureGateway(
 
     override suspend fun audioSize(record: VoiceRecord): Long? = null
     override suspend fun transcriptText(recordId: String): String? = null
+    override val pendingSaves = MutableStateFlow(emptyList<PendingSave>())
+    val retryRequests = mutableListOf<String>()
     override val recordingSession: StateFlow<RecordingSession> =
         MutableStateFlow(RecordingSession.Idle)
     val inputLevel = MutableStateFlow(0f)
@@ -129,6 +150,11 @@ private class FakeRecordingFeatureGateway(
     }
 
     override fun stopRecording() = Unit
+
+    override suspend fun retryRecordingSave(recordId: String): Boolean {
+        retryRequests += recordId
+        return false
+    }
 
     override fun isTranscriptionAvailable(): Boolean = transcriptionAvailable
 

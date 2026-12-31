@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import com.percontext.app.core.media.AndroidPcmAudioDecoder
 import com.percontext.app.data.db.PerContextDatabase
+import com.percontext.app.data.file.PendingRecordingSaves
 import com.percontext.app.data.file.createAudioFileStore
+import com.percontext.app.data.file.pendingRecordingDataStore
 import com.percontext.app.data.llm.OpenAiCompatibleLlmProvider
 import com.percontext.app.data.llm.createLlmHttpClient
 import com.percontext.app.data.provider.SenseVoiceAsrProvider
@@ -30,6 +32,7 @@ import com.percontext.app.feature.review.ReviewFeatureGateway
 import com.percontext.app.feature.settings.ProviderSettingsGateway
 import com.percontext.app.service.dailycontext.WorkManagerDailyContextScheduler
 import com.percontext.app.service.asr.WorkManagerTranscriptionScheduler
+import com.percontext.app.service.recording.CompletedRecordingWriter
 import com.percontext.app.service.recording.RecordingServiceController
 import com.percontext.app.service.recording.RecordingSessionStore
 
@@ -56,6 +59,12 @@ class AppContainer(
 
     override suspend fun transcriptText(recordId: String) = voiceRecordRepository.transcriptText(recordId)
 
+    internal val recordingWriter = CompletedRecordingWriter(
+        repository = voiceRecordRepository,
+        files = audioFileStore,
+        saves = PendingRecordingSaves(context.applicationContext.pendingRecordingDataStore),
+    )
+    override val pendingSaves = recordingWriter.pendingSaves
     internal val transcriptRepository: TranscriptRepository =
         RoomTranscriptRepository(database.transcriptDao())
     private val senseVoiceModelStore by lazy { SenseVoiceModelStore.create(context) }
@@ -122,6 +131,9 @@ class AppContainer(
     override fun stopRecording() {
         recordingServiceController.stop()
     }
+
+    override suspend fun retryRecordingSave(recordId: String): Boolean =
+        recordingWriter.retry(recordId)
 
     override fun isTranscriptionAvailable(): Boolean =
         runCatching { senseVoiceModelStore.isReady() }.getOrDefault(false)

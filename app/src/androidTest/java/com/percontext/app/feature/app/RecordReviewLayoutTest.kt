@@ -59,6 +59,7 @@ import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.RecordingFeatureGateway
+import com.percontext.app.domain.recording.PendingSave
 import com.percontext.app.domain.recording.RecordingSession
 import com.percontext.app.feature.record.RecordViewModel
 import com.percontext.app.feature.review.ReviewFeatureGateway
@@ -504,6 +505,8 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
             RecordStatus.RECORDED, TranscriptStatus.SUCCEEDED)
     })
     override val recordingSession = MutableStateFlow<RecordingSession>(RecordingSession.Idle)
+    override val pendingSaves = MutableStateFlow(emptyList<PendingSave>())
+    override suspend fun retryRecordingSave(recordId: String) = false
     override val recordingInputLevel = MutableStateFlow(0f)
     override val state = MutableStateFlow(PlaybackState())
     val dailyContexts = MutableStateFlow(if (withContext) listOf(DailyContext(

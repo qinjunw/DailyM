@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
+import com.percontext.app.domain.recording.PendingSave
 import com.percontext.app.domain.recording.RecordingSession
 import com.percontext.app.ui.theme.PerContextTheme
 import org.junit.Assert.assertTrue
@@ -64,6 +65,32 @@ class RecordScreenTest {
         composeRule.onNodeWithTag("daily_header").assertHeightIsEqualTo(48.dp)
         composeRule.onNodeWithContentDescription("打开设置").assertIsDisplayed().performClick()
         composeRule.runOnIdle { assertTrue(settingsOpened) }
+    }
+
+    @Test
+    fun pendingSaveShowsRetryEvenWithNoSavedRecord() {
+        var retried: String? = null
+        composeRule.setContent {
+            PerContextTheme {
+                RecordScreen(
+                    state = RecordUiState(
+                        pendingSaves = listOf(PendingSave("record_1", "content://media/1", 1L, 1_500L)),
+                    ),
+                    snackbarHostState = SnackbarHostState(),
+                    onStartRecording = {},
+                    onStopRecording = {},
+                    onTogglePlayback = {},
+                    onSeekPlayback = { _, _ -> },
+                    onRequestTranscription = {},
+                    onRequestDelete = {},
+                    onRetrySave = { retried = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("还没有记录").assertDoesNotExist()
+        composeRule.onNodeWithText("重试保存").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertTrue(retried == "record_1") }
     }
 
     @Test

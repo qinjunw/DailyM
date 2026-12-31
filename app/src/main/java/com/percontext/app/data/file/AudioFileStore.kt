@@ -9,6 +9,8 @@ import java.io.FileDescriptor
 interface AudioFileStore {
     fun createPendingRecording(recordId: String): PendingAudioRecording
 
+    fun publishOwnedRecording(recordId: String, audioLocation: String): Boolean
+
     fun deleteOwnedFile(audioLocation: String): Boolean
 
     fun sizeOfOwnedFile(audioLocation: String): Long?
