@@ -29,9 +29,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -58,9 +58,9 @@ import com.percontext.app.core.util.formatRecordDate
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
-import com.percontext.app.ui.theme.HairlineColor
-import com.percontext.app.ui.theme.ActionSurfaceColor
 import com.percontext.app.ui.theme.AcrylicEdgeColor
+import com.percontext.app.ui.theme.ActionSurfaceColor
+import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
 import com.percontext.app.ui.theme.LocalColor
 import com.percontext.app.ui.theme.MutedColor
@@ -79,8 +79,8 @@ internal fun RecordingCard(
     onOpenTranscript: () -> Unit,
     loadAudioSize: suspend (VoiceRecord) -> Long?,
 ) {
-    val fileSize by produceState<Long?>(null, record.id, record.audioLocation) {
-        value = loadAudioSize(record)
+    val sizeLabel by produceState("", record.id, record.audioLocation) {
+        value = formatFileSize(loadAudioSize(record))
     }
     val selected = playback.recordId == record.id
     val duration = if (selected && playback.durationMillis > 0L) {
@@ -93,7 +93,8 @@ internal fun RecordingCard(
     } else {
         0f
     }
-    val transcriptAvailable = record.transcriptStatus == TranscriptStatus.SUCCEEDED
+    val status = record.transcriptStatus
+    val transcriptAvailable = status == TranscriptStatus.SUCCEEDED
 
     Card(
         modifier = Modifier
@@ -117,7 +118,7 @@ internal fun RecordingCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -154,26 +155,35 @@ internal fun RecordingCard(
                             style = MaterialTheme.typography.labelMedium,
                         )
                         Text(
-                            text = formatFileSize(fileSize),
+                            text = sizeLabel,
                             color = MutedColor,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                }
-                if (transcriptAvailable) {
-                    TextButton(
-                        onClick = onOpenTranscript,
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                    ) {
-                        Text("查看转写", color = LocalColor, style = MaterialTheme.typography.labelMedium)
+                    if (!transcriptAvailable && status != TranscriptStatus.NOT_REQUESTED) {
+                        Text(
+                            text = status.statusText,
+                            color = if (status == TranscriptStatus.FAILED) MaterialTheme.colorScheme.error else MutedColor,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
-                } else if (record.transcriptStatus == TranscriptStatus.NOT_REQUESTED) {
+                }
+                if (status == TranscriptStatus.NOT_REQUESTED) {
                     IconButton(onClick = onRequestTranscription) {
                         Icon(
                             painter = painterResource(R.drawable.ic_transcribe),
                             contentDescription = "转写录音",
                             tint = LocalColor,
                         )
+                    }
+                } else {
+                    val (label, action) = when {
+                        transcriptAvailable -> "查看转写" to onOpenTranscript
+                        status.isActive -> "取消转写" to onCancelTranscription
+                        else -> "重试转写" to onRequestTranscription
+                    }
+                    TextButton(onClick = action, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text(label, color = LocalColor, style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 IconButton(
@@ -194,7 +204,6 @@ internal fun RecordingCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            TranscriptionStatus(record.transcriptStatus, onRequestTranscription, onCancelTranscription)
             if (selected) {
                 Spacer(Modifier.height(10.dp))
                 Slider(
@@ -238,26 +247,6 @@ internal val TranscriptStatus.statusText: String
         TranscriptStatus.NO_SPEECH -> "未识别到有效语音"
         TranscriptStatus.FAILED -> "转写失败"
     }
-
-@Composable
-private fun TranscriptionStatus(
-    status: TranscriptStatus,
-    onRetry: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    if (status == TranscriptStatus.NOT_REQUESTED || status == TranscriptStatus.SUCCEEDED) return
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = status.statusText,
-            modifier = Modifier.weight(1f),
-            color = if (status == TranscriptStatus.FAILED) MaterialTheme.colorScheme.error else MutedColor,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        TextButton(onClick = if (status.isActive) onCancel else onRetry) {
-            Text(if (status.isActive) "取消转写" else "重试转写", color = LocalColor)
-        }
-    }
-}
 
 @Composable
 internal fun TranscriptDialog(

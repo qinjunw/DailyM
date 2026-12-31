@@ -29,6 +29,10 @@ class BrandingResourcesTest {
             }
             val localized = context.createConfigurationContext(configuration)
             assertEquals(expectedName, localized.getString(R.string.app_name))
+            assertEquals(
+                if (locale.language == "en") "Recording · 01:23" else "正在录音 · 01:23",
+                localized.getString(R.string.recording_elapsed, "01:23"),
+            )
             listOf(R.string.recording_notification_title, R.string.transcription_notification_title)
                 .forEach { resource ->
                     val title = localized.getString(resource)

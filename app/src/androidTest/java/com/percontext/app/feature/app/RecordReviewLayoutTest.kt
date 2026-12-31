@@ -122,6 +122,22 @@ class RecordReviewLayoutTest {
     }
 
     @Test
+    fun shortScreenKeepsTheFirstRetryAndCancelActionsInView() {
+        showApp(width = 360, height = 672, fontScale = 1f, withContext = false)
+        composeRule.runOnIdle { fixture.setFirstStatus(TranscriptStatus.NO_SPEECH) }
+        assertFullyVisible("recording_card_layout_1")
+        composeRule.onNodeWithText("未识别到有效语音").assertIsDisplayed()
+        evidence("short-retry", anchors())
+        composeRule.onNodeWithText("重试转写").performClick()
+        assertFullyVisible("recording_card_layout_1")
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("layout_1"), fixture.transcriptionRequests)
+            assertEquals(listOf("layout_1"), fixture.cancelRequests)
+        }
+    }
+
+    @Test
     fun shortScreenWithLargerTextCanStopWithoutScrolling() {
         showApp(width = 360, height = 672, fontScale = 1.6f, withContext = false)
         assertFirstScreenControls("short-large")

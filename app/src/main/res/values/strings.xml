@@ -3,6 +3,8 @@
     <string name="app_name">喵记</string>
     <string name="about_title">关于 %1$s</string>
     <string name="recording_notification_title">喵记正在记录</string>
+    <string name="recording_preparing">正在准备录音</string>
+    <string name="recording_elapsed">正在录音 · %1$s</string>
     <string name="recording_channel_name">正在录音</string>
     <string name="recording_channel_description">录音期间显示持续状态</string>
     <string name="stop_recording">停止录音</string>

@@ -72,9 +72,7 @@ internal fun RecordingHero(
     val elapsedMillis = if (session is RecordingSession.Recording) {
         nowMillis - session.startedAtMillis
     } else 0L
-    val buttonEnabled = session is RecordingSession.Idle ||
-        session is RecordingSession.Failed || session is RecordingSession.Recording
-    val isRecording = session is RecordingSession.Recording
+    val canStop = session == RecordingSession.Starting || session is RecordingSession.Recording
     val compact = panelHeight < 340.dp
     val topPadding = if (compact) 10.dp else 24.dp
     val timerHeight = if (compact) 48.sp else 60.sp
@@ -149,23 +147,23 @@ internal fun RecordingHero(
                 modifier = Modifier.size(actionArea).clipToBounds().testTag("recording_action_area"),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isRecording) RecordingRipple(inputLevel, buttonSize)
+                if (session is RecordingSession.Recording) RecordingRipple(inputLevel, buttonSize)
                 Button(
-                    onClick = if (isRecording) onStopRecording else onStartRecording,
+                    onClick = if (canStop) onStopRecording else onStartRecording,
                     modifier = Modifier.size(buttonSize).testTag("recording_action_button").shadow(
                         elevation = 18.dp,
                         shape = CircleShape,
-                        ambientColor = if (isRecording) InkColor.copy(alpha = 0.24f)
+                        ambientColor = if (canStop) InkColor.copy(alpha = 0.24f)
                             else colors.heroAction.copy(alpha = 0.24f),
-                        spotColor = if (isRecording) InkColor.copy(alpha = 0.24f)
+                        spotColor = if (canStop) InkColor.copy(alpha = 0.24f)
                             else colors.heroAction.copy(alpha = 0.24f),
                     ),
-                    enabled = buttonEnabled,
+                    enabled = session != RecordingSession.Stopping,
                     shape = CircleShape,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isRecording) InkColor else colors.heroAction,
-                        contentColor = if (isRecording) SurfaceColor else colors.onHeroAction,
+                        containerColor = if (canStop) InkColor else colors.heroAction,
+                        contentColor = if (canStop) SurfaceColor else colors.onHeroAction,
                         disabledContainerColor = colors.disabledSurface,
                         disabledContentColor = colors.muted,
                     ),
@@ -173,13 +171,13 @@ internal fun RecordingHero(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            painter = painterResource(if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic),
-                            contentDescription = if (isRecording) "停止录音" else "开始录音",
+                            painter = painterResource(if (canStop) R.drawable.ic_stop else R.drawable.ic_mic),
+                            contentDescription = if (canStop) "停止录音" else "开始录音",
                             modifier = Modifier.size(34.dp),
                         )
                         Spacer(Modifier.height(5.dp))
                         Text(
-                            text = if (isRecording) "停止" else "记录",
+                            text = if (canStop) "停止" else "记录",
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp,
                         )
@@ -232,8 +230,8 @@ private fun RecordingRipple(inputLevel: Float, buttonSize: Dp) {
 
 private fun RecordingSession.statusLabel(): String = when (this) {
     RecordingSession.Idle -> "准备记录"
-    RecordingSession.Starting -> "准备记录"
+    RecordingSession.Starting -> "准备中"
     is RecordingSession.Recording -> "正在录音"
-    RecordingSession.Stopping -> "准备记录"
+    RecordingSession.Stopping -> "保存中"
     is RecordingSession.Failed -> reason
 }

@@ -52,8 +52,12 @@ class AudioPlaybackController(context: Context) : PlaybackController {
         player.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    updateState(isPlaying = isPlaying)
+                    updateState()
                     if (isPlaying) startProgressUpdates() else progressJob?.cancel()
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    updateState()
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -84,7 +88,7 @@ class AudioPlaybackController(context: Context) : PlaybackController {
             return
         }
 
-        if (player.isPlaying) {
+        if (playbackRequested) {
             player.pause()
         } else {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
@@ -124,11 +128,15 @@ class AudioPlaybackController(context: Context) : PlaybackController {
         }
     }
 
-    private fun updateState(isPlaying: Boolean = player.isPlaying) {
+    private val playbackRequested: Boolean
+        get() = player.playWhenReady &&
+            (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY)
+
+    private fun updateState() {
         val current = mutableState.value
         if (current.recordId == null) return
         mutableState.value = current.copy(
-            isPlaying = isPlaying,
+            isPlaying = playbackRequested && current.error == null,
             positionMillis = player.currentPosition.coerceAtLeast(0L),
             durationMillis = resolvedDuration(),
         )

@@ -177,8 +177,8 @@ fun RecordScreen(
             LazyColumn(
                 state = recordsListState,
                 modifier = modifier.testTag("recent_records_list"),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 item(key = "recent_header") {
                     Row(

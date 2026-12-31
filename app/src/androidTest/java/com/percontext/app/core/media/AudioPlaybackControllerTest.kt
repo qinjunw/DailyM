@@ -13,12 +13,30 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AudioPlaybackControllerTest {
+    @Test
+    fun aSecondTapCanPauseWhileTheFirstMediaItemIsLoading() = runBlocking(Dispatchers.Main) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val source = File(context.cacheDir, "loading.m4a")
+        val recording = VoiceRecord("a", 0L, 1_000L, source.toUri().toString(), "AAC-LC/M4A", RecordStatus.RECORDED)
+        val player = AudioPlaybackController(context)
+        try {
+            player.toggle(recording)
+            assertTrue(player.state.value.isPlaying)
+            player.toggle(recording)
+            assertFalse(player.state.value.isPlaying)
+        } finally {
+            player.release()
+        }
+    }
+
     @Test
     fun tappingTheSameRecordingAfterAReadErrorStartsAnotherAttempt() = runBlocking(Dispatchers.Main) {
         val context = ApplicationProvider.getApplicationContext<Context>()

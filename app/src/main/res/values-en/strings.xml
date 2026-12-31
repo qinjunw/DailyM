@@ -3,6 +3,8 @@
     <string name="app_name">DailyM</string>
     <string name="about_title">About %1$s</string>
     <string name="recording_notification_title">DailyM is recording</string>
+    <string name="recording_preparing">Preparing to record</string>
+    <string name="recording_elapsed">Recording · %1$s</string>
     <string name="recording_channel_name">Recording</string>
     <string name="recording_channel_description">Shows recording progress while the microphone is active</string>
     <string name="stop_recording">Stop recording</string>

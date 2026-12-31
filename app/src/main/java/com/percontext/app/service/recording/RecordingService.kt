@@ -70,7 +70,7 @@ class RecordingService : Service() {
             return
         }
         try {
-            startMicrophoneForeground(buildNotification("正在准备录音"))
+            startMicrophoneForeground(buildNotification(getString(R.string.recording_preparing)))
         } catch (error: Exception) {
             onRecordingEvent(RecordingEvent.Failed(error.toUserSafeRecordingError()))
             return
@@ -145,7 +145,7 @@ class RecordingService : Service() {
                 val elapsed = System.currentTimeMillis() - startedAtMillis
                 notificationManager().notify(
                     NOTIFICATION_ID,
-                    buildNotification("正在录音 · ${formatDuration(elapsed)}"),
+                    buildNotification(getString(R.string.recording_elapsed, formatDuration(elapsed))),
                 )
                 delay(1_000L)
             }

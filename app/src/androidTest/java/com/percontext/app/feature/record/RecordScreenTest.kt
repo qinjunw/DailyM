@@ -18,9 +18,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -177,7 +178,8 @@ class RecordScreenTest {
     }
 
     @Test
-    fun recordingTransitionsDoNotShowLongTransientStatusText() {
+    fun startingCanBeStoppedAndSavingRejectsNewTaps() {
+        var stops = 0
         var screenState by mutableStateOf(
             RecordUiState(recordingSession = RecordingSession.Starting),
         )
@@ -187,7 +189,7 @@ class RecordScreenTest {
                     state = screenState,
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
-                    onStopRecording = {},
+                    onStopRecording = { stops++ },
                     onTogglePlayback = {},
                     onSeekPlayback = { _, _ -> },
                     onRequestTranscription = {},
@@ -196,15 +198,16 @@ class RecordScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("准备记录").assertIsDisplayed()
-        composeRule.onNodeWithText("正在启动麦克风…").assertDoesNotExist()
+        composeRule.onNodeWithText("准备中").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("停止录音").performClick()
+        composeRule.runOnIdle { assertEquals(1, stops) }
 
         composeRule.runOnIdle {
             screenState = RecordUiState(recordingSession = RecordingSession.Stopping)
         }
 
-        composeRule.onNodeWithText("准备记录").assertIsDisplayed()
-        composeRule.onNodeWithText("正在保存到本地…").assertDoesNotExist()
+        composeRule.onNodeWithText("保存中").assertIsDisplayed()
+        composeRule.onNodeWithTag("recording_action_button").assertIsNotEnabled()
     }
 
     @Test
