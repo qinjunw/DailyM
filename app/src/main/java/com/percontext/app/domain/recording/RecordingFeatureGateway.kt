@@ -12,6 +12,8 @@ interface RecordingFeatureGateway {
 
     fun recentRecordings(limit: Int): Flow<RecordingWindow>
 
+    suspend fun findRecording(recordId: String): VoiceRecord?
+
     suspend fun audioSize(record: VoiceRecord): Long?
 
     suspend fun transcriptText(recordId: String): String?
@@ -22,7 +24,7 @@ interface RecordingFeatureGateway {
 
     suspend fun retryRecordingSave(recordId: String): Boolean
 
-    fun isTranscriptionAvailable(): Boolean
+    suspend fun isTranscriptionAvailable(): Boolean
 
     suspend fun requestTranscription(recordId: String): Boolean
 

@@ -41,6 +41,7 @@ class RecordViewModel(
 
     private val limit = MutableStateFlow(PAGE_SIZE)
     val messages: Flow<String> = mutableMessages
+    val playback: StateFlow<PlaybackState> = playbackController.state
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<RecordUiState> = combine(
@@ -118,29 +119,59 @@ class RecordViewModel(
         playbackController.toggle(record)
     }
 
+    suspend fun toggleDayPlayback(recordId: String) {
+        try {
+            val record = gateway.findRecording(recordId)
+            if (record == null) mutableMessages.emit("找不到这段录音")
+            else playbackController.toggle(record)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            mutableMessages.emit("无法播放这段录音")
+        }
+    }
+
+    fun stopPlayback(recordId: String) {
+        playbackController.stop(recordId)
+    }
+
     fun seekPlayback(recordId: String, fraction: Float) {
         playbackController.seekTo(recordId, fraction)
     }
 
-    fun requestTranscription(record: VoiceRecord) {
-        if (record.transcriptStatus == TranscriptStatus.QUEUED ||
-            record.transcriptStatus == TranscriptStatus.PROCESSING ||
-            record.transcriptStatus == TranscriptStatus.SUCCEEDED
-        ) {
-            return
-        }
-        if (!gateway.isTranscriptionAvailable()) {
-            mutableMessages.tryEmit("SenseVoice 本地模型尚未安装或不可用")
-            return
-        }
+    fun requestTranscription(record: VoiceRecord) = requestTranscription(record.id, record.transcriptStatus)
+
+    fun requestTranscription(recordId: String, status: TranscriptStatus) {
+        if (status == TranscriptStatus.QUEUED ||
+            status == TranscriptStatus.PROCESSING ||
+            status == TranscriptStatus.SUCCEEDED
+        ) return
 
         viewModelScope.launch {
             try {
-                gateway.requestTranscription(record.id)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
+                if (!gateway.isTranscriptionAvailable()) {
+                    mutableMessages.emit("SenseVoice 本地模型尚未安装或不可用")
+                } else {
+                    gateway.requestTranscription(recordId)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 mutableMessages.emit("未能启动本地转写，录音已保留")
+            }
+        }
+    }
+
+    fun cancelTranscription(recordId: String) {
+        viewModelScope.launch {
+            try {
+                if (!gateway.cancelTranscription(recordId)) {
+                    mutableMessages.emit("转写任务已结束或已取消")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableMessages.emit("未能取消转写，请稍后重试")
             }
         }
     }

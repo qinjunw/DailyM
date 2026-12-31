@@ -1,49 +1,71 @@
 package com.percontext.app.domain.asr
 
 import com.percontext.app.domain.recording.RecordingSession
-import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class SingleSessionAsrProvider<S : AutoCloseable>(
     private val recordingSession: StateFlow<RecordingSession>,
     private val openSession: () -> S,
+    private val idleScope: CoroutineScope,
     private val recognize: suspend (S, String) -> TranscriptResult,
 ) : AsrProvider {
     private val sessionMutex = Mutex()
-    private val requests = AtomicInteger()
+    private var idleRelease: Job? = null
     private var session: S? = null
 
     override suspend fun transcribe(
         audioLocation: String,
         onReady: suspend () -> Unit,
-    ): TranscriptResult {
-        requests.incrementAndGet()
+    ): TranscriptResult = sessionMutex.withLock {
+        cancelIdleRelease()
         try {
-            return sessionMutex.withLock {
-                try {
-                    val active = acquireSession()
-                    onReady()
-                    currentCoroutineContext().ensureActive()
-                    recognize(active, audioLocation)
-                } catch (failure: Throwable) {
-                    closeSession()
-                    throw failure
-                }
-            }
-        } finally {
-            if (requests.decrementAndGet() == 0 && sessionMutex.tryLock()) {
-                try {
-                    closeSession()
-                } finally {
-                    sessionMutex.unlock()
-                }
+            val active = acquireSession()
+            onReady()
+            currentCoroutineContext().ensureActive()
+            val result = recognize(active, audioLocation)
+            currentCoroutineContext().ensureActive()
+            scheduleIdleRelease()
+            result
+        } catch (failure: Throwable) {
+            closeSession()
+            throw failure
+        }
+    }
+
+    fun releaseIdleSession() {
+        idleScope.launch {
+            sessionMutex.withLock {
+                cancelIdleRelease()
+                closeSession()
             }
         }
+    }
+
+    private fun scheduleIdleRelease() {
+        idleRelease = idleScope.launch {
+            withTimeoutOrNull(IDLE_TIMEOUT_MILLIS) {
+                recordingSession.first { !it.allowsAsrStart() }
+            }
+            sessionMutex.withLock {
+                ensureActive()
+                idleRelease = null
+                closeSession()
+            }
+        }
+    }
+
+    private fun cancelIdleRelease() {
+        idleRelease?.cancel()
+        idleRelease = null
     }
 
     private suspend fun acquireSession(): S {
@@ -63,6 +85,10 @@ internal class SingleSessionAsrProvider<S : AutoCloseable>(
         val active = session ?: return
         session = null
         active.close()
+    }
+
+    private companion object {
+        const val IDLE_TIMEOUT_MILLIS = 10_000L
     }
 }
 

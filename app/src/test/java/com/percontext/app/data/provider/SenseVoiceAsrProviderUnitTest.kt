@@ -14,9 +14,11 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +28,44 @@ import org.junit.rules.TemporaryFolder
 class SenseVoiceAsrProviderUnitTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun `successive recordings reuse one verified session until ten seconds after the last result`() = runTest {
+        val sessions = mutableListOf<FakeRecognizerSession>()
+        val modelStore = readyModelStore()
+        var checks = 0
+        val provider = SenseVoiceAsrProvider(
+            audioDecoder = FakePcmAudioDecoder(listOf(floatArrayOf(0.1f))),
+            requireModelFiles = {
+                checks++
+                modelStore.requireReady()
+            },
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            sessionFactory = SenseVoiceRecognizerSessionFactory {
+                assertEquals(sessions.size + 1, checks)
+                FakeRecognizerSession(ArrayDeque(listOf(transcript("好", 0L), transcript("二", 0L))))
+                    .also(sessions::add)
+            },
+            windowSampleCount = 4,
+        )
+
+        assertEquals("好", provider.transcribe("first").text)
+        advanceTimeBy(6_000L)
+        val second = provider.transcribe("second")
+        assertEquals(1, checks)
+        assertEquals(1, sessions.size)
+        assertEquals("二", second.text)
+        advanceTimeBy(9_999L)
+        assertFalse(sessions.single().closed)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertTrue(sessions.single().closed)
+
+        assertEquals("好", provider.transcribe("after timeout").text)
+        assertEquals(2, checks)
+        assertEquals(2, sessions.size)
+    }
 
     @Test
     fun `digital silence never reaches a recognizer that would invent speech`() = runTest {
@@ -75,7 +115,7 @@ class SenseVoiceAsrProviderUnitTest {
     }
 
     @Test
-    fun `queued recordings share one session and release it when idle`() = runTest {
+    fun `queued recordings share one session and release it on memory pressure`() = runTest {
         val release = CompletableDeferred<Unit>()
         val sessions = mutableListOf<FakeRecognizerSession>()
         val modelStore = readyModelStore()
@@ -106,11 +146,15 @@ class SenseVoiceAsrProviderUnitTest {
         assertEquals(1, checks)
         assertEquals(1, sessions.size)
         assertEquals(2, sessions.single().receivedWindows.size)
+        provider.releaseIdleSession()
+        runCurrent()
         assertTrue(sessions.single().closed)
 
         assertEquals("好", provider.transcribe("after idle").text)
         assertEquals(2, checks)
         assertEquals(2, sessions.size)
+        provider.releaseIdleSession()
+        runCurrent()
         assertTrue(sessions.last().closed)
     }
 
@@ -148,6 +192,8 @@ class SenseVoiceAsrProviderUnitTest {
         assertEquals(listOf(16, 4), session.receivedWindows.map(FloatArray::size))
         assertEquals("第一段\n第二段", result.text)
         assertEquals(listOf(10L, 21L), result.segments.map { it.startMillis })
+        advanceTimeBy(10_000L)
+        runCurrent()
         assertTrue(session.closed)
     }
 
@@ -276,12 +322,14 @@ private class FakeRecognizerSession(
     var closed = false
 
     override fun transcribeWindow(samples: FloatArray): TranscriptResult {
+        check(!closed)
         receivedWindows += samples
         failure?.let { throw it }
         return results.removeFirst()
     }
 
     override fun close() {
+        check(!closed)
         closed = true
     }
 }

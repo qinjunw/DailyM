@@ -36,9 +36,17 @@ import com.percontext.app.service.dailycontext.WorkManagerDailyContextScheduler
 import com.percontext.app.service.recording.CompletedRecordingWriter
 import com.percontext.app.service.recording.RecordingServiceController
 import com.percontext.app.service.recording.RecordingSessionStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class PerContextApplication : Application() {
-    val container: AppContainer by lazy { AppContainer(this) }
+    private val dependencies = lazy { AppContainer(this) }
+    val container: AppContainer by dependencies
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (dependencies.isInitialized()) container.releaseIdleSession()
+    }
 }
 
 class AppContainer(
@@ -56,6 +64,8 @@ class AppContainer(
     )
     override fun recentRecordings(limit: Int) = voiceRecordRepository.observeRecent(limit)
 
+    override suspend fun findRecording(recordId: String) = voiceRecordRepository.findById(recordId)
+
     override suspend fun audioSize(record: VoiceRecord) = voiceRecordRepository.audioSize(record)
 
     override suspend fun transcriptText(recordId: String) = voiceRecordRepository.transcriptText(recordId)
@@ -69,16 +79,23 @@ class AppContainer(
     internal val transcriptRepository: TranscriptRepository =
         RoomTranscriptRepository(database.transcriptDao())
     private val senseVoiceModelStore by lazy { SenseVoiceModelStore.create(context) }
-    private val transcribeRecordUseCase by lazy {
-        val asrProvider = SenseVoiceAsrProvider(
+    private val localAsr = lazy {
+        SenseVoiceAsrProvider(
             audioDecoder = AndroidPcmAudioDecoder(context),
             modelStore = senseVoiceModelStore,
             recordingSession = recordingSessionStore.session,
         )
+    }
+
+    internal fun releaseIdleSession() {
+        if (localAsr.isInitialized()) localAsr.value.releaseIdleSession()
+    }
+
+    private val transcribeRecordUseCase by lazy {
         TranscribeRecordUseCase(
             voiceRecordRepository = voiceRecordRepository,
             transcriptRepository = transcriptRepository,
-            asrProvider = asrProvider,
+            asrProvider = localAsr.value,
         )
     }
     private val transcriptionScheduler = WorkManagerTranscriptionScheduler(context)
@@ -134,8 +151,9 @@ class AppContainer(
     override suspend fun retryRecordingSave(recordId: String): Boolean =
         recordingWriter.retry(recordId)
 
-    override fun isTranscriptionAvailable(): Boolean =
-        runCatching { senseVoiceModelStore.isReady() }.getOrDefault(false)
+    override suspend fun isTranscriptionAvailable(): Boolean = withContext(Dispatchers.IO) {
+        senseVoiceModelStore.isReady()
+    }
 
     override suspend fun requestTranscription(recordId: String): Boolean =
         requestTranscriptionUseCase(recordId)

@@ -4,6 +4,7 @@ import com.percontext.app.core.media.PlaybackController
 import com.percontext.app.core.media.PlaybackState
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.RecordingWindow
+import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.PendingSave
 import com.percontext.app.domain.recording.RecordingDeletion
@@ -63,6 +64,21 @@ class RecordViewModelTest {
         }
         viewModel.delete(record())
         assertEquals("已移除本地记录，音频文件可能仍在下载目录中", message.await())
+    }
+
+    @Test
+    fun `day playback looks up just the tapped recording without subscribing to the timeline`() = runTest {
+        val gateway = FakeRecordingFeatureGateway().apply {
+            records = List(90) { record().copy(id = "r$it") }
+        }
+        val events = mutableListOf<String>()
+        val viewModel = RecordViewModel(gateway, FakePlaybackController(events))
+        viewModel.toggleDayPlayback("r89")
+        viewModel.requestTranscription("r89", TranscriptStatus.NO_SPEECH)
+        viewModel.requestTranscription("r31", TranscriptStatus.QUEUED)
+        assertEquals(listOf("play:r89"), events)
+        assertEquals(listOf("r89"), gateway.transcriptionRequests)
+        assertTrue(gateway.requestedLimits.isEmpty())
     }
 
     @Test
@@ -148,6 +164,7 @@ private class FakeRecordingFeatureGateway(
         return MutableStateFlow(RecordingWindow(records.take(limit), records.size))
     }
 
+    override suspend fun findRecording(recordId: String) = records.find { it.id == recordId }
     override suspend fun audioSize(record: VoiceRecord): Long? = null
     override suspend fun transcriptText(recordId: String): String? = null
     override val pendingSaves = MutableStateFlow(emptyList<PendingSave>())
@@ -171,7 +188,7 @@ private class FakeRecordingFeatureGateway(
         return false
     }
 
-    override fun isTranscriptionAvailable(): Boolean = transcriptionAvailable
+    override suspend fun isTranscriptionAvailable(): Boolean = transcriptionAvailable
 
     override suspend fun requestTranscription(recordId: String): Boolean {
         transcriptionRequests += recordId
@@ -191,7 +208,7 @@ private class FakePlaybackController(
 ) : PlaybackController {
     override val state: StateFlow<PlaybackState> = MutableStateFlow(PlaybackState())
 
-    override fun toggle(record: VoiceRecord) = Unit
+    override fun toggle(record: VoiceRecord) { events += "play:${record.id}" }
 
     override fun seekTo(recordId: String, fraction: Float) = Unit
 

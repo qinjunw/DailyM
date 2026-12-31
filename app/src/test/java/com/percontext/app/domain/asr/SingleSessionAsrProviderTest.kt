@@ -8,6 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -23,11 +25,77 @@ class SingleSessionAsrProviderTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun `previous timeout and memory pressure cannot close a session during recognition`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        var opens = 0
+        var closes = 0
+        val provider = SingleSessionAsrProvider(
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
+            idleScope = backgroundScope,
+            openSession = {
+                opens++
+                AutoCloseable { closes++ }
+            },
+        ) { _, location ->
+            if (location == "long") release.await()
+            transcriptResult()
+        }
+
+        provider.transcribe("short")
+        advanceTimeBy(9_900L)
+        val next = async { provider.transcribe("long") }
+        runCurrent()
+        advanceTimeBy(12_000L)
+        provider.releaseIdleSession()
+        runCurrent()
+        assertEquals(1, opens)
+        assertEquals(0, closes)
+        release.complete(Unit)
+
+        assertEquals(transcriptResult(), next.await())
+        runCurrent()
+        assertEquals(1, closes)
+        advanceTimeBy(10_001L)
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun `recording starts release an idle session before the next transcription`() = runTest {
+        val recording = MutableStateFlow<RecordingSession>(RecordingSession.Idle)
+        var opens = 0
+        var closes = 0
+        val provider = SingleSessionAsrProvider(
+            recordingSession = recording,
+            idleScope = backgroundScope,
+            openSession = {
+                opens++
+                AutoCloseable { closes++ }
+            },
+        ) { _, _ -> transcriptResult() }
+
+        provider.transcribe("before")
+        runCurrent()
+        assertEquals(0, closes)
+        recording.value = RecordingSession.Starting
+        runCurrent()
+        assertEquals(1, closes)
+
+        val next = async { provider.transcribe("after") }
+        runCurrent()
+        assertEquals(1, opens)
+        assertFalse(next.isCompleted)
+        recording.value = RecordingSession.Idle
+        assertEquals(transcriptResult(), next.await())
+        assertEquals(2, opens)
+    }
+
+    @Test
     fun `a cancelled waiter never marks processing or keeps the session alive`() = runTest {
         val release = CompletableDeferred<Unit>()
         var closes = 0
         val started = mutableListOf<String>()
         val provider = SingleSessionAsrProvider(
+            idleScope = backgroundScope,
             recordingSession = MutableStateFlow(RecordingSession.Idle),
             openSession = { AutoCloseable { closes++ } },
         ) { _, _ ->
@@ -43,6 +111,8 @@ class SingleSessionAsrProviderTest {
         assertEquals(0, closes)
         release.complete(Unit)
         first.await()
+        advanceTimeBy(10_000L)
+        runCurrent()
         assertEquals(1, closes)
     }
 
@@ -50,6 +120,7 @@ class SingleSessionAsrProviderTest {
     fun `cancelling active recognition releases its session before starting the next job`() = runTest {
         val events = mutableListOf<String>()
         val provider = SingleSessionAsrProvider(
+            idleScope = backgroundScope,
             recordingSession = MutableStateFlow(RecordingSession.Idle),
             openSession = {
                 events += "open"
@@ -66,6 +137,9 @@ class SingleSessionAsrProviderTest {
 
         first.cancelAndJoin()
         assertEquals(transcriptResult(), queued.await())
+        assertEquals(listOf("open", "first", "close", "open", "second"), events)
+        advanceTimeBy(10_000L)
+        runCurrent()
         assertEquals(listOf("open", "first", "close", "open", "second", "close"), events)
     }
 
@@ -75,6 +149,7 @@ class SingleSessionAsrProviderTest {
         var opens = 0
         var closes = 0
         val provider = SingleSessionAsrProvider(
+            idleScope = backgroundScope,
             recordingSession = MutableStateFlow(RecordingSession.Idle),
             openSession = {
                 assertEquals(opens, closes)
@@ -94,6 +169,9 @@ class SingleSessionAsrProviderTest {
         assertTrue(bad.await().isFailure)
         assertEquals(transcriptResult(), queued.await())
         assertEquals(2, opens)
+        assertEquals(1, closes)
+        advanceTimeBy(10_000L)
+        runCurrent()
         assertEquals(2, closes)
     }
 
@@ -104,6 +182,7 @@ class SingleSessionAsrProviderTest {
         var closes = 0
         var processing = false
         val provider = SingleSessionAsrProvider(
+            idleScope = backgroundScope,
             recordingSession = recording,
             openSession = {
                 if (++opens == 1) recording.value = RecordingSession.Starting
@@ -120,6 +199,8 @@ class SingleSessionAsrProviderTest {
         assertEquals(transcriptResult(), request.await())
         assertTrue(processing)
         assertEquals(2, opens)
+        advanceTimeBy(10_000L)
+        runCurrent()
         assertEquals(2, closes)
     }
 
@@ -227,10 +308,11 @@ class SingleSessionAsrProviderTest {
         assertEquals(2, calls)
     }
 
-    private fun provider(
+    private fun TestScope.provider(
         recordingSession: MutableStateFlow<RecordingSession>,
         delegate: suspend () -> TranscriptResult,
     ) = SingleSessionAsrProvider(
+        idleScope = backgroundScope,
         recordingSession = recordingSession,
         openSession = { AutoCloseable {} },
         recognize = { _, _ -> delegate() },

@@ -519,6 +519,7 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
         generatedAtMillis = epoch, updatedAtMillis = epoch,
     )) else emptyList())
     override fun recentRecordings(limit: Int) = records.map { RecordingWindow(it.take(limit), it.size) }
+    override suspend fun findRecording(recordId: String) = records.value.find { it.id == recordId }
     override suspend fun audioSize(record: VoiceRecord) = 1024L
     override suspend fun transcriptText(recordId: String) = "合成转写内容 $recordId"
     override fun dailyContext(dayKey: String) = dailyContexts.map { list -> list.find { it.dayKey == dayKey } }
@@ -539,7 +540,7 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
     var startRequests = 0
     override fun startRecording() { startRequests++ }
     override fun stopRecording() = Unit
-    override fun isTranscriptionAvailable() = true
+    override suspend fun isTranscriptionAvailable() = true
     override suspend fun requestTranscription(recordId: String) = true
     override suspend fun cancelTranscription(recordId: String) = true
     override suspend fun deleteRecording(recordId: String) = RecordingDeletion.NOT_FOUND

@@ -15,7 +15,9 @@ import com.percontext.app.domain.asr.TranscriptResult
 import com.percontext.app.domain.asr.TranscriptSegment
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -56,8 +58,11 @@ class SenseVoiceAsrProvider internal constructor(
     private val sessions = SingleSessionAsrProvider(
         recordingSession = recordingSession,
         openSession = { sessionFactory.create(requireModelFiles()) },
+        idleScope = CoroutineScope(SupervisorJob() + dispatcher),
         recognize = ::recognize,
     )
+
+    fun releaseIdleSession() = sessions.releaseIdleSession()
 
     override suspend fun transcribe(
         audioLocation: String,
