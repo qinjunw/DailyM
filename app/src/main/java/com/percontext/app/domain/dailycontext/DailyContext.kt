@@ -1,5 +1,7 @@
 package com.percontext.app.domain.dailycontext
 
+import java.util.UUID
+
 data class DailyContext(
     val dayKey: String,
     val zoneId: String,
@@ -15,6 +17,19 @@ data class DailyContext(
     val updatedAtMillis: Long,
     val failureCode: DailyContextFailureCode? = null,
 )
+
+data class DailyContextRevision(
+    val dayKey: String,
+    val zoneId: String,
+    val content: DailyContextContent,
+    val generatedAtMillis: Long?,
+    val providerId: String?,
+    val model: String?,
+)
+
+fun DailyContext.revision(): DailyContextRevision? = content?.let {
+    DailyContextRevision(dayKey, zoneId, it, generatedAtMillis, providerId, model)
+}
 
 data class DailyContextContent(
     val title: String,
@@ -46,6 +61,11 @@ data class DailyContextScope(
     val zoneId: String,
     val inputFingerprint: String,
     val providerFingerprint: String,
+)
+
+data class DailyContextRequest(
+    val scope: DailyContextScope,
+    val id: UUID = UUID.randomUUID(),
 )
 
 enum class DailyContextFailureCode(val requiresConfirmation: Boolean = false) {

@@ -1,5 +1,6 @@
 package com.percontext.app.feature.review
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -21,15 +22,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +53,7 @@ import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextFailureCode
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
@@ -163,10 +172,18 @@ private fun DailyContextSectionPreview(content: DailyContextContent) {
 
 @Composable
 internal fun DailyContextDialog(
-    dayKey: String,
-    content: DailyContextContent,
+    current: DailyContextRevision,
+    previous: DailyContextRevision?,
+    snackbarHostState: SnackbarHostState,
+    onCopy: (DailyContextRevision) -> Unit,
+    onSaveMarkdown: (DailyContextRevision) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var showPrevious by remember(current) { mutableStateOf(false) }
+    val selected = if (showPrevious && previous != null) previous else current
+    val content = selected.content
+    val scroll = remember(selected) { ScrollState(0) }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -214,7 +231,7 @@ internal fun DailyContextDialog(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = dayKey.toChineseDate(),
+                                text = selected.dayKey.toChineseDate(),
                                 color = MutedColor,
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -227,30 +244,60 @@ internal fun DailyContextDialog(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    if (previous != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !showPrevious,
+                                onClick = { showPrevious = false },
+                                label = { Text("当前版") },
+                            )
+                            FilterChip(
+                                selected = showPrevious,
+                                onClick = { showPrevious = true },
+                                label = { Text("上一版") },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     HorizontalDivider(color = HairlineColor)
-                    Spacer(Modifier.height(16.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .testTag("daily_context_dialog_content")
-                            .padding(end = 8.dp),
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scroll)
+                                .testTag("daily_context_dialog_content")
+                                .padding(end = 8.dp),
+                        ) {
+                            Text(
+                                text = content.title,
+                                color = InkColor,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = selected.metadata(),
+                                color = MutedColor,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = content.summary,
+                                color = InkColor,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            DailyContextSections(content)
+                        }
+                        SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
+                    }
+                    HorizontalDivider(color = HairlineColor)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = content.title,
-                            color = InkColor,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = content.summary,
-                            color = InkColor,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        DailyContextSections(content)
+                        TextButton(onClick = { onCopy(selected) }) { Text("复制全文") }
+                        TextButton(onClick = { onSaveMarkdown(selected) }) { Text("另存 Markdown") }
                     }
                 }
             }
@@ -278,14 +325,6 @@ private fun DailyContextSections(content: DailyContextContent) {
     }
 }
 
-private fun dailyContextSections(content: DailyContextContent) = listOf(
-    "主题" to content.topics,
-    "想法" to content.ideas,
-    "问题" to content.questions,
-    "决定" to content.decisions,
-    "待办" to content.todos,
-).filter { it.second.isNotEmpty() }
-
 @Composable
 internal fun RegenerationConfirmationDialog(
     confirmation: ConfirmationRequired,
@@ -308,7 +347,7 @@ internal fun RegenerationConfirmationDialog(
                 Text("将 ${scope.dayKey}（${scope.zoneId}）的 ${confirmation.sourceCount} 条转写发送至")
                 Text("${confirmation.providerName}\n${confirmation.baseUrl}\n模型：${confirmation.model}")
                 if (replacing) {
-                    Text("生成成功后将覆盖上次回顾，请确认已备份。")
+                    Text("生成成功后，当前回顾将保留为上一版。每个日期只保留最近两版。")
                 }
             }
         },

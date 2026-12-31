@@ -1,16 +1,28 @@
 package com.percontext.app.feature.review
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
@@ -23,6 +35,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -32,16 +45,24 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
 import com.percontext.app.domain.appearance.AppTheme
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextFailureCode
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
+import com.percontext.app.domain.dailycontext.localDayRange
+import com.percontext.app.domain.dailycontext.revision
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
+import com.percontext.app.feature.app.LayoutFixture
 import com.percontext.app.ui.theme.PerContextTheme
+import java.io.File
 import java.util.Calendar
 import kotlin.math.max
 import kotlin.math.min
@@ -252,6 +273,9 @@ class ReviewScreenTest {
 
         composeRule.onNodeWithTag("review_context_preview").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("daily_context_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("上一版").assertDoesNotExist()
+        composeRule.onNodeWithText("复制全文").assertIsDisplayed()
+        composeRule.onNodeWithText("另存 Markdown").assertIsDisplayed()
         composeRule.onNodeWithTag("daily_context_dialog_content").assert(hasScrollAction())
         composeRule.onNode(
             hasText("第一段。\n\n第二段。") and
@@ -261,6 +285,135 @@ class ReviewScreenTest {
         composeRule.onNodeWithContentDescription("关闭当天回顾").performClick()
         composeRule.onNodeWithTag("daily_context_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("review_context_preview").assertIsDisplayed()
+    }
+
+    @Test
+    fun routeCopiesTheCompletePreviousReviewAndWritesItToTheChosenMarkdownDocument() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val output = File.createTempFile("review", ".md", context.cacheDir)
+        val store = ViewModelStore()
+        val registry = object : ActivityResultRegistry(), ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry get() = this
+            var launched: Intent? = null
+
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                launched = contract.createIntent(context, input)
+                dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(output)))
+            }
+        }
+        val day = "2026-08-31"
+        val previous = requireNotNull(successfulContext().copy(dayKey = day).revision())
+        val gateway = object : ReviewFeatureGateway by LayoutFixture(withContext = true) {
+            override suspend fun previousDailyContext(dayKey: String) = previous
+        }
+        lateinit var viewModel: ReviewViewModel
+        var copied: String? = null
+        try {
+            composeRule.runOnUiThread {
+                viewModel = ReviewViewModel(gateway) {
+                    ReviewTimeSnapshot(localDayRange(day, "Asia/Hong_Kong").startMillis, "Asia/Hong_Kong")
+                }
+                store.put("review", viewModel)
+            }
+            composeRule.setContent {
+                val original = LocalClipboard.current
+                val clipboard = remember(original) {
+                    object : Clipboard by original {
+                        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                            copied = clipEntry?.clipData?.getItemAt(0)?.text?.toString()
+                        }
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides registry,
+                    LocalClipboard provides clipboard,
+                ) {
+                    PerContextTheme { ReviewRoute(viewModel, onOpenSettings = {}) }
+                }
+            }
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodesWithTag("review_context_preview").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("review_context_preview").performScrollTo().performClick()
+            composeRule.onNodeWithText("上一版").performClick()
+            composeRule.onNodeWithText("复制全文").performClick()
+            composeRule.runOnIdle {
+                assertTrue(copied.orEmpty().contains(previous.content.title))
+                assertTrue(copied.orEmpty().contains("主题 29"))
+            }
+            composeRule.onNodeWithText("另存 Markdown").performClick()
+            composeRule.runOnIdle {
+                assertEquals(Intent.ACTION_CREATE_DOCUMENT, registry.launched?.action)
+                assertEquals("text/markdown", registry.launched?.type)
+                assertTrue(registry.launched?.getStringExtra(Intent.EXTRA_TITLE)?.endsWith(".md") == true)
+            }
+            composeRule.waitUntil(5_000L) { output.readText().contains("- 主题 29") }
+            assertTrue(output.readText().startsWith("# ${previous.content.title}"))
+        } finally {
+            composeRule.runOnUiThread { store.clear() }
+            output.delete()
+        }
+    }
+
+    @Test
+    fun selectedRevisionControlsTheDisplayedContentCopyAndMarkdownExport() {
+        val current = successfulContext()
+        val latest = requireNotNull(current.revision())
+        val previous = latest.copy(
+            generatedAtMillis = 0L,
+            zoneId = "UTC",
+            model = "previous-model",
+            content = latest.content.copy(title = "原稿", summary = "上一版的摘要"),
+        )
+        var loadedDay: String? = null
+        var copied: DailyContextRevision? = null
+        var exported: DailyContextRevision? = null
+        composeRule.setContent {
+            PerContextTheme {
+                ReviewScreen(
+                    state = reviewState(emptyList()).copy(selectedContext = current),
+                    snackbarHostState = SnackbarHostState(),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDay = {},
+                    onRequestDailyContext = {},
+                    onOpenSettings = {},
+                    previousDailyContext = { day ->
+                        loadedDay = day
+                        previous
+                    },
+                    onCopy = { copied = it },
+                    onSaveMarkdown = { exported = it },
+                )
+            }
+        }
+        composeRule.runOnIdle { assertEquals(null, loadedDay) }
+        composeRule.onNodeWithTag("review_context_preview").performScrollTo().performClick()
+        composeRule.onNodeWithText("上一版").performClick()
+        composeRule.onNodeWithText("原稿").assertIsDisplayed()
+        composeRule.onNodeWithText("previous-model", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("上一版的摘要").assertIsDisplayed()
+        composeRule.onNodeWithText("复制全文").performClick()
+        composeRule.onNodeWithText("另存 Markdown").performClick()
+        composeRule.runOnIdle {
+            assertEquals(current.dayKey, loadedDay)
+            assertEquals(previous, copied)
+            assertEquals(previous, exported)
+        }
+
+        composeRule.onNodeWithText("当前版").performClick()
+        composeRule.onNodeWithText("原稿").assertDoesNotExist()
+        composeRule.onNodeWithText("复制全文").performClick()
+        composeRule.onNodeWithText("另存 Markdown").performClick()
+        composeRule.runOnIdle {
+            assertEquals(latest, copied)
+            assertEquals(latest, exported)
+        }
     }
 
     @Test
@@ -307,7 +460,7 @@ class ReviewScreenTest {
     }
 
     @Test
-    fun changedContextInputRequiresBackupConfirmationBeforeRegeneration() {
+    fun changedInputExplainsWhichRevisionsRemainAfterRegeneration() {
         val scope = DailyContextScope("2026-08-27", "Asia/Hong_Kong", "input", "provider")
         var confirmed: DailyContextScope? = null
         composeRule.setContent {
@@ -333,6 +486,7 @@ class ReviewScreenTest {
         composeRule.onNodeWithText("2 条转写", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("https://example.org/v1", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("test-model", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("每个日期只保留最近两版", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("确认并重新生成").performClick()
         composeRule.runOnIdle { assertTrue(confirmed == scope) }
     }

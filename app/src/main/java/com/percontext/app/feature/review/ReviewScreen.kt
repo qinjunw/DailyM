@@ -1,5 +1,11 @@
 package com.percontext.app.feature.review
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,11 +37,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -48,8 +58,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
+import com.percontext.app.domain.dailycontext.revision
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.ui.component.CalendarDayLayout
 import com.percontext.app.ui.component.DailyPageScaffold
@@ -60,6 +72,8 @@ import com.percontext.app.ui.theme.LocalColor
 import com.percontext.app.ui.theme.MutedColor
 import com.percontext.app.ui.theme.PerContextTheme
 import com.percontext.app.ui.theme.RecordColor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 fun ReviewRoute(
@@ -70,6 +84,15 @@ fun ReviewRoute(
     val regenerationConfirmation by
         viewModel.regenerationConfirmation.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val resolver = LocalContext.current.applicationContext.contentResolver
+    val documentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        if (uri == null) viewModel.finishExport(null)
+        else viewModel.finishExport { resolver.openOutputStream(uri, "wt") }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect(snackbarHostState::showSnackbar)
@@ -90,6 +113,35 @@ fun ReviewRoute(
         regenerationConfirmation = regenerationConfirmation,
         onConfirmRegeneration = viewModel::confirmRegeneration,
         onDismissRegenerationConfirmation = viewModel::dismissRegenerationConfirmation,
+        previousDailyContext = viewModel::previousDailyContext,
+        onCopy = { revision ->
+            scope.launch {
+                val message = try {
+                    val clip = ClipData.newPlainText("当天回顾", revision.exportText(markdown = false))
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                    }
+                    clipboard.setClipEntry(ClipEntry(clip))
+                    "已复制完整回顾"
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    "复制失败，请尝试另存为 Markdown"
+                }
+                snackbarHostState.showSnackbar(message)
+            }
+        },
+        onSaveMarkdown = { revision ->
+            viewModel.beginExport(revision)?.let { fileName ->
+                try {
+                    documentPicker.launch(fileName)
+                } catch (_: Exception) {
+                    viewModel.exportPickerFailed()
+                }
+            }
+        },
     )
 }
 
@@ -105,13 +157,17 @@ fun ReviewScreen(
     regenerationConfirmation: ConfirmationRequired? = null,
     onConfirmRegeneration: (DailyContextScope) -> Unit = {},
     onDismissRegenerationConfirmation: () -> Unit = {},
+    previousDailyContext: suspend (String) -> DailyContextRevision? = { null },
+    onCopy: (DailyContextRevision) -> Unit = {},
+    onSaveMarkdown: (DailyContextRevision) -> Unit = {},
 ) {
     var recordingsOpen by remember(state.selectedDayKey) { mutableStateOf(false) }
     var contextOpen by remember(state.selectedDayKey) { mutableStateOf(false) }
 
+    val current = if (contextOpen) state.selectedContext?.revision() else null
     val detailsListState = rememberLazyListState()
     DailyPageScaffold(
-        snackbarHostState = snackbarHostState,
+        snackbarHostState = if (current == null) snackbarHostState else remember { SnackbarHostState() },
         onOpenSettings = onOpenSettings,
         panel = { metrics ->
             CalendarPanel(
@@ -151,14 +207,19 @@ fun ReviewScreen(
             onDismiss = { recordingsOpen = false },
         )
     }
-    state.selectedContext?.content?.let { content ->
-        if (contextOpen) {
-            DailyContextDialog(
-                dayKey = state.selectedDayKey,
-                content = content,
-                onDismiss = { contextOpen = false },
-            )
+    if (current != null) {
+        var previous by remember(current) { mutableStateOf<DailyContextRevision?>(null) }
+        LaunchedEffect(current) {
+            previous = previousDailyContext(current.dayKey)
         }
+        DailyContextDialog(
+            current = current,
+            previous = previous,
+            snackbarHostState = snackbarHostState,
+            onCopy = onCopy,
+            onSaveMarkdown = onSaveMarkdown,
+            onDismiss = { contextOpen = false },
+        )
     }
     if (regenerationConfirmation?.scope?.dayKey == state.selectedDayKey &&
         regenerationConfirmation.scope.zoneId == state.zoneId

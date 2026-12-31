@@ -36,6 +36,21 @@ interface DailyContextDao {
     @Query(CONTEXT_BY_DAY)
     suspend fun find(dayKey: String): DailyContextRow?
 
+    @Query("SELECT * FROM previous_daily_contexts WHERE dayKey = :dayKey")
+    suspend fun findPrevious(dayKey: String): PreviousDailyContextEntity?
+
+    @Query(
+        """
+        INSERT OR REPLACE INTO previous_daily_contexts (
+            dayKey, zoneId, structuredJson, schemaVersion, providerId, model, generatedAtMillis
+        )
+        SELECT dayKey, zoneId, structuredJson, schemaVersion, providerId, model, generatedAtMillis
+        FROM daily_contexts
+        WHERE dayKey = :dayKey AND structuredJson IS NOT NULL
+        """,
+    )
+    suspend fun retainPrevious(dayKey: String)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(context: DailyContextEntity): Long
 
@@ -49,18 +64,45 @@ interface DailyContextDao {
     suspend fun insertSources(sources: List<DailyContextSourceEntity>)
 
     @Transaction
-    suspend fun upsert(context: DailyContextEntity) {
-        if (insertIfAbsent(context) == -1L) {
-            check(update(context) == 1) { "Cannot update daily context ${context.dayKey}" }
-        }
+    suspend fun queueIfAvailable(request: DailyContextEntity): Boolean {
+        if (insertIfAbsent(request) != -1L) return true
+        val current = checkNotNull(findEntity(request.dayKey))
+        if (current.requestId != null) return false
+        val queued = if (current.structuredJson == null) request else current.copy(
+            requestId = request.requestId,
+            status = request.status,
+            updatedAtMillis = request.updatedAtMillis,
+            failureCode = null,
+        )
+        return update(queued) == 1
     }
+
+    @Query(
+        """
+        UPDATE daily_contexts SET status = 'PROCESSING', updatedAtMillis = :updatedAtMillis
+        WHERE dayKey = :dayKey AND requestId = :requestId
+        """,
+    )
+    suspend fun markProcessing(dayKey: String, requestId: String, updatedAtMillis: Long): Int
+
+    @Query(
+        """
+        UPDATE daily_contexts SET status = 'FAILED', requestId = NULL,
+            failureCode = :failureCode, updatedAtMillis = :updatedAtMillis
+        WHERE dayKey = :dayKey AND requestId = :requestId
+        """,
+    )
+    suspend fun markFailed(dayKey: String, requestId: String, failureCode: String, updatedAtMillis: Long)
 
     @Transaction
     suspend fun saveWithSources(
+        requestId: String,
         context: DailyContextEntity,
         sources: List<DailyContextSourceEntity>,
     ) {
-        upsert(context)
+        if (findEntity(context.dayKey)?.requestId != requestId) return
+        retainPrevious(context.dayKey)
+        check(update(context) == 1) { "Cannot update daily context ${context.dayKey}" }
         deleteSources(context.dayKey)
         if (sources.isNotEmpty()) insertSources(sources)
     }

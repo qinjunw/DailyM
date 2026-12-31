@@ -16,15 +16,17 @@ import com.percontext.app.domain.asr.hasValidTranscriptText
         TranscriptEntity::class,
         TranscriptSegmentEntity::class,
         DailyContextEntity::class,
+        PreviousDailyContextEntity::class,
         DailyContextSourceEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5, spec = RepairTranscriptStatus::class),
+        AutoMigration(from = 5, to = 6, spec = RequireReviewConfirmation::class),
     ],
 )
 abstract class PerContextDatabase : RoomDatabase() {
@@ -66,5 +68,17 @@ internal class RepairTranscriptStatus : AutoMigrationSpec {
                 update.reset()
             }
         }
+    }
+}
+
+internal class RequireReviewConfirmation : AutoMigrationSpec {
+    override suspend fun onPostMigrate(connection: SQLiteConnection) {
+        connection.prepare(
+            """
+            UPDATE daily_contexts
+            SET status = 'FAILED', failureCode = 'UNCONFIRMED'
+            WHERE status IN ('QUEUED', 'PROCESSING') AND requestId IS NULL
+            """,
+        ).use { it.step() }
     }
 }

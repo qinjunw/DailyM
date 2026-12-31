@@ -5,11 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
+import java.io.OutputStream
 import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -82,6 +84,7 @@ class ReviewViewModel(
         ),
     )
     private val mutableMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private var pendingExport: DailyContextRevision? = null
     private val mutableRegenerationConfirmation = MutableStateFlow<ConfirmationRequired?>(null)
 
     val messages: Flow<String> = mutableMessages
@@ -154,6 +157,46 @@ class ReviewViewModel(
     fun selectDay(dayKey: String) {
         calendarState.value = calendarState.value.copy(selectedDayKey = dayKey)
         mutableRegenerationConfirmation.value = null
+    }
+
+    suspend fun previousDailyContext(dayKey: String): DailyContextRevision? = try {
+        gateway.previousDailyContext(dayKey)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        mutableMessages.emit("无法读取上一版回顾，请重新打开详情")
+        null
+    }
+
+    internal fun beginExport(revision: DailyContextRevision): String? {
+        if (pendingExport != null) return null
+        pendingExport = revision
+        return revision.fileName()
+    }
+
+    internal fun exportPickerFailed() {
+        pendingExport = null
+        mutableMessages.tryEmit("无法打开文件选择器，请重试")
+    }
+
+    internal fun finishExport(openOutput: (() -> OutputStream?)?) {
+        val revision = pendingExport
+        pendingExport = null
+        if (openOutput == null) return
+        if (revision == null) {
+            mutableMessages.tryEmit("未能恢复选中的回顾，请重新另存")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                revision.writeMarkdown(openOutput)
+                mutableMessages.emit("已另存为 Markdown")
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                mutableMessages.emit("文件写入失败，请检查保存位置后重试")
+            }
+        }
     }
 
     fun requestDailyContext() {

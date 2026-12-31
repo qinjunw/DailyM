@@ -1,23 +1,32 @@
 package com.percontext.app.feature.review
 
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.feature.record.MainDispatcherRule
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.Calendar
 import java.util.TimeZone
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -298,6 +307,72 @@ class ReviewViewModelTest {
         assertEquals("2026-04-01" to "2026-05-01", gateway.readMarkers.last())
     }
 
+    @Test
+    fun `export writes the selected revision even if another day becomes visible in the picker`() = runTest {
+        val viewModel = ReviewViewModel(FakeReviewGateway(emptyList()))
+        val revision = revision("选中的上一版")
+        viewModel.selectDay(revision.dayKey)
+        val suggestedName = requireNotNull(viewModel.beginExport(revision))
+        assertTrue(suggestedName.startsWith("DailyM-2026-08-27"))
+        assertTrue(suggestedName.endsWith(".md"))
+        assertFalse(suggestedName.contains(revision.content.title))
+        viewModel.selectDay("2026-08-28")
+        assertEquals(null, viewModel.beginExport(revision("另一份回顾")))
+
+        val result = async(start = CoroutineStart.UNDISPATCHED) { viewModel.messages.first() }
+        val output = ByteArrayOutputStream()
+        viewModel.finishExport { output }
+
+        assertEquals("已另存为 Markdown", result.await())
+        val saved = output.toByteArray().toString(Charsets.UTF_8)
+        assertTrue(saved.contains("选中的上一版"))
+        assertFalse(saved.contains("另一份回顾"))
+    }
+
+    @Test
+    fun `cancelling or losing the export snapshot cannot save another revision`() = runTest {
+        val viewModel = ReviewViewModel(FakeReviewGateway(emptyList()))
+        viewModel.beginExport(revision("取消"))
+        viewModel.finishExport(null)
+        var opened = false
+        val result = async(start = CoroutineStart.UNDISPATCHED) { viewModel.messages.first() }
+        viewModel.finishExport {
+            opened = true
+            ByteArrayOutputStream()
+        }
+
+        assertEquals("未能恢复选中的回顾，请重新另存", result.await())
+        assertFalse(opened)
+        assertTrue(viewModel.beginExport(revision("重试")) != null)
+    }
+
+    @Test
+    fun `picker and write failures show a retry message without exposing private text`() = runTest {
+        val viewModel = ReviewViewModel(FakeReviewGateway(emptyList()))
+        val revision = revision("私人内容")
+        viewModel.beginExport(revision)
+        val picker = async(start = CoroutineStart.UNDISPATCHED) { viewModel.messages.first() }
+        viewModel.exportPickerFailed()
+        assertEquals("无法打开文件选择器，请重试", picker.await())
+
+        assertTrue(viewModel.beginExport(revision) != null)
+        val write = async(start = CoroutineStart.UNDISPATCHED) { viewModel.messages.first() }
+        viewModel.finishExport { throw IOException("私人内容") }
+        assertEquals("文件写入失败，请检查保存位置后重试", write.await())
+        assertTrue(viewModel.beginExport(revision) != null)
+    }
+
+    private fun revision(title: String) = DailyContextRevision(
+        dayKey = "2026-08-27",
+        zoneId = "Asia/Hong_Kong",
+        content = DailyContextContent(
+            title, "摘要", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+        ),
+        generatedAtMillis = hongKongInstant(2026, Calendar.AUGUST, 27),
+        providerId = "custom",
+        model = "model",
+    )
+
     private fun hongKongInstant(year: Int, month: Int, day: Int): Long =
         Calendar.getInstance(TimeZone.getTimeZone("Asia/Hong_Kong")).apply {
             clear()
@@ -358,6 +433,8 @@ private class FakeReviewGateway(
     }
 
     val requests = mutableListOf<Triple<String, String, DailyContextScope?>>()
+
+    override suspend fun previousDailyContext(dayKey: String) = null
 
     override suspend fun requestDailyContext(
         dayKey: String,

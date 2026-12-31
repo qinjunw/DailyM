@@ -51,18 +51,18 @@ class RequestDailyContextUseCase(
             )
         }
 
+        val request = DailyContextRequest(scope)
         return try {
-            contextRepository.markQueued(dayKey, zoneId, clock())
-            scheduler.enqueue(scope)
+            if (!contextRepository.markQueued(request, clock())) return DailyContextRequestResult.ALREADY_RUNNING
+            scheduler.enqueue(request)
             DailyContextRequestResult.QUEUED
         } catch (cancellation: CancellationException) {
-            contextRepository.markCancelled(scope, cancellation, clock)
+            contextRepository.markCancelled(request, cancellation, clock)
             throw cancellation
         } catch (_: Throwable) {
             withContext(NonCancellable) {
                 contextRepository.markFailed(
-                    dayKey = dayKey,
-                    zoneId = zoneId,
+                    request = request,
                     failureCode = DailyContextFailureCode.ENQUEUE_FAILED,
                     updatedAtMillis = clock(),
                 )

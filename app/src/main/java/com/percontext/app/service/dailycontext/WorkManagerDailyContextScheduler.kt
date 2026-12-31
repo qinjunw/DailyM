@@ -7,31 +7,32 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.await
+import com.percontext.app.domain.dailycontext.DailyContextRequest
 import com.percontext.app.domain.dailycontext.DailyContextScheduler
-import com.percontext.app.domain.dailycontext.DailyContextScope
 
 class WorkManagerDailyContextScheduler(
     context: Context,
 ) : DailyContextScheduler {
     private val workManager = WorkManager.getInstance(context.applicationContext)
 
-    override suspend fun enqueue(scope: DailyContextScope) {
-        val request = OneTimeWorkRequestBuilder<DailyContextWorker>()
+    override suspend fun enqueue(request: DailyContextRequest) {
+        val work = OneTimeWorkRequestBuilder<DailyContextWorker>()
+            .setId(request.id)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build(),
             )
-            .setInputData(scope.toWorkData())
+            .setInputData(request.scope.toWorkData())
             .build()
         workManager.enqueueUniqueWork(
-            dailyContextWorkName(scope.dayKey),
+            dailyContextWorkName(request.scope.dayKey),
             DAILY_CONTEXT_WORK_POLICY,
-            request,
+            work,
         ).await()
     }
 }
 
 internal fun dailyContextWorkName(dayKey: String) = "daily_context_$dayKey"
 
-internal val DAILY_CONTEXT_WORK_POLICY = ExistingWorkPolicy.KEEP
+internal val DAILY_CONTEXT_WORK_POLICY = ExistingWorkPolicy.REPLACE

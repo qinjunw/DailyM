@@ -7,33 +7,33 @@ import kotlinx.coroutines.withContext
 interface DailyContextRepository {
     suspend fun find(dayKey: String): DailyContext?
 
-    suspend fun markQueued(dayKey: String, zoneId: String, updatedAtMillis: Long)
+    suspend fun findPrevious(dayKey: String): DailyContextRevision?
 
-    suspend fun markProcessing(
-        dayKey: String,
-        zoneId: String,
-        inputFingerprint: String,
-        updatedAtMillis: Long,
+    suspend fun markQueued(request: DailyContextRequest, updatedAtMillis: Long): Boolean
+
+    suspend fun markProcessing(request: DailyContextRequest, updatedAtMillis: Long): Boolean
+
+    suspend fun saveSuccessful(
+        request: DailyContextRequest,
+        context: DailyContext,
+        sources: List<DailyContextSource>,
     )
 
-    suspend fun saveSuccessful(context: DailyContext, sources: List<DailyContextSource>)
-
     suspend fun markFailed(
-        dayKey: String,
-        zoneId: String,
+        request: DailyContextRequest,
         failureCode: DailyContextFailureCode,
         updatedAtMillis: Long,
     )
 }
 
 internal suspend fun DailyContextRepository.markCancelled(
-    scope: DailyContextScope,
+    request: DailyContextRequest,
     cancellation: CancellationException,
     clock: () -> Long,
 ) {
     try {
         withContext(NonCancellable) {
-            markFailed(scope.dayKey, scope.zoneId, DailyContextFailureCode.CANCELLED, clock())
+            markFailed(request, DailyContextFailureCode.CANCELLED, clock())
         }
     } catch (cleanupFailure: Throwable) {
         if (cleanupFailure !== cancellation) cancellation.addSuppressed(cleanupFailure)
@@ -55,5 +55,5 @@ internal suspend fun DailyContextSourceRepository.orderedSources(
 }
 
 fun interface DailyContextScheduler {
-    suspend fun enqueue(scope: DailyContextScope)
+    suspend fun enqueue(request: DailyContextRequest)
 }

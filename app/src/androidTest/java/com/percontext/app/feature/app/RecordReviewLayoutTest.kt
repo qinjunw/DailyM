@@ -498,7 +498,7 @@ class RecordReviewLayoutTest {
     }
 }
 
-private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, PlaybackController,
+internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, PlaybackController,
     ReviewFeatureGateway, ProviderSettingsGateway, AppearanceSettingsRepository {
     private val epoch = localDayRange("2026-08-31", "Asia/Hong_Kong").startMillis + 43_200_000L
     private val records = MutableStateFlow((1..12).map { i ->
@@ -548,6 +548,7 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
     override fun seekTo(recordId: String, fraction: Float) = Unit
     override fun stop(recordId: String) = Unit
     override fun release() = Unit
+    override suspend fun previousDailyContext(dayKey: String) = null
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,

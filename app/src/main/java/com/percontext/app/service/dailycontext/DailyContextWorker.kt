@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.WorkerParameters
 import com.percontext.app.PerContextApplication
+import com.percontext.app.domain.dailycontext.DailyContextRequest
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import kotlinx.coroutines.CancellationException
 
@@ -17,7 +18,7 @@ class DailyContextWorker(
         val scope = inputData.dailyContextScope() ?: return Result.failure()
         val application = applicationContext as? PerContextApplication ?: return Result.failure()
         val succeeded = executeDailyContextWorker(
-            operation = { application.container.generateDailyContext(scope) },
+            operation = { application.container.generateDailyContext(DailyContextRequest(scope, id)) },
             onFailure = { error ->
                 Log.e(TAG, "Generation failed (${error.javaClass.simpleName})")
             },

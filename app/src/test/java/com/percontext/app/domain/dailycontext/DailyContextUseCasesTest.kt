@@ -6,8 +6,10 @@ import com.percontext.app.domain.llm.LlmProvider
 import com.percontext.app.domain.llm.LlmResponse
 import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.llm.LlmSettingsRepository
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -162,7 +164,7 @@ class DailyContextUseCasesTest {
             clock = { 100L },
         )
 
-        useCase(scope(listOf(earlier, later)))
+        useCase(contextRepository.queue(scope(listOf(earlier, later))))
 
         assertEquals(DailyContextStatus.SUCCEEDED, contextRepository.value?.status)
         assertEquals("当天回顾", contextRepository.value?.content?.title)
@@ -192,7 +194,7 @@ class DailyContextUseCasesTest {
                 LlmProvider { _, _ -> LlmResponse("{}", "deepseek", "deepseek-v4-flash") },
                 FakeSettingsRepository(hasKey = true),
                 clock = { 100L },
-            )(scope())
+            )(contextRepository.queue())
         }.exceptionOrNull()
 
         assertTrue(failure is InvalidDailyContextResponseException)
@@ -231,7 +233,7 @@ class DailyContextUseCasesTest {
                     },
                     FakeSettingsRepository(hasKey = true),
                     clock = { 100L },
-                )(scope())
+                )(contextRepository.queue())
             } catch (error: Throwable) {
                 observedFailure.complete(error)
             }
@@ -277,7 +279,7 @@ class DailyContextUseCasesTest {
                         awaitCancellation()
                     },
                     FakeSettingsRepository(hasKey = true),
-                )(scope())
+                )(contextRepository.queue())
             } catch (error: Throwable) {
                 observedFailure.complete(error)
             }
@@ -311,7 +313,7 @@ class DailyContextUseCasesTest {
             LlmResponse(COMPLETE_JSON.replace("当天回顾", title), "fake", "local")
         }, settings)
 
-        val queue = mutableListOf<DailyContextScope>()
+        val queue = mutableListOf<DailyContextRequest>()
         val request = RequestDailyContextUseCase(
             contexts,
             sources,
@@ -404,7 +406,7 @@ class DailyContextUseCasesTest {
         val queued = delivery.enqueue()
         delivery.sources.sources = listOf(a, b)
         delivery.settings.save("custom", "rotated-key", "https://model.example/v1", "lm")
-        delivery.contexts.onProcessing = {
+        delivery.settings.onRead = {
             delivery.sources.sources = listOf(source("C").copy(text = "changed"))
             delivery.settings.save("custom", "another-key", "https://other.example", "other")
         }
@@ -437,15 +439,16 @@ class DailyContextUseCasesTest {
         assertEquals("new-model", third.model)
         assertTrue(delivery.queue.isEmpty())
         assertEquals(DailyContextStatus.SUCCEEDED, delivery.contexts.value?.status)
-        assertEquals(third.scope, delivery.enqueue(third.scope))
+        assertEquals(third.scope, delivery.enqueue(third.scope).scope)
     }
 
     @Test
     fun `old tasks and tasks with an incomplete scope need a new confirmation`() = runTest {
         for ((input, provider) in listOf("" to "", "input" to "", "" to "provider")) {
             val delivery = Delivery()
-            val old = delivery.enqueue().copy(inputFingerprint = input, providerFingerprint = provider)
-            delivery.assertStopped(old, DailyContextFailureCode.UNCONFIRMED)
+            val request = delivery.enqueue()
+            val scope = request.scope.copy(inputFingerprint = input, providerFingerprint = provider)
+            delivery.assertStopped(request.copy(scope = scope), DailyContextFailureCode.UNCONFIRMED)
             assertTrue(delivery.request(DAY, ZONE) is ConfirmationRequired)
             assertTrue(delivery.queue.isEmpty())
         }
@@ -519,12 +522,64 @@ class DailyContextUseCasesTest {
         }
     }
 
+    @Test
+    fun `a committed worker replay cannot send again or consume a newer identical refresh`() = runTest {
+        val delivery = Delivery()
+        val first = delivery.enqueue()
+        delivery.generate(first)
+        delivery.generate(first)
+        assertEquals(1, delivery.sent.size)
+
+        val refresh = delivery.enqueue()
+        delivery.generate(first)
+        assertEquals(DailyContextStatus.QUEUED, delivery.contexts.value?.status)
+        delivery.generate(refresh)
+        delivery.generate(refresh)
+        assertEquals(2, delivery.sent.size)
+        assertEquals(DailyContextStatus.SUCCEEDED, delivery.contexts.value?.status)
+    }
+
+    @Test
+    fun `losing the save acknowledgement cannot fail a committed review or send it twice`() = runTest {
+        for (cause in listOf(CancellationException("cancelled"), IllegalStateException("interrupted"))) {
+            val delivery = Delivery()
+            val queued = delivery.enqueue()
+            delivery.contexts.afterSave = { throw cause }
+            assertEquals(cause, runCatching { delivery.generate(queued) }.exceptionOrNull())
+            assertEquals(DailyContextStatus.SUCCEEDED, delivery.contexts.value?.status)
+            delivery.generate(queued)
+            assertEquals(1, delivery.sent.size)
+        }
+    }
+
+    @Test
+    fun `two requests that start before either enqueues compete for the same day`() = runTest {
+        val delivery = Delivery()
+        val bothReading = CompletableDeferred<Unit>()
+        var reads = 0
+        delivery.sources.onRead = {
+            if (++reads == 2) bothReading.complete(Unit)
+            bothReading.await()
+        }
+        val requests = List(2) { async { delivery.request(DAY, ZONE) } }
+
+        assertEquals(
+            setOf(DailyContextRequestResult.QUEUED, DailyContextRequestResult.ALREADY_RUNNING),
+            requests.map { it.await() }.toSet(),
+        )
+        assertEquals(1, delivery.queue.size)
+    }
+
+    private suspend fun FakeDailyContextRepository.queue(
+        scope: DailyContextScope = scope(),
+    ) = DailyContextRequest(scope).also { check(markQueued(it, 0L)) }
+
     private class Delivery {
         val contexts = FakeDailyContextRepository()
         val sources = FakeSourceRepository(listOf(source()))
         val settings = FakeSettingsRepository(hasKey = true)
         val sent = mutableListOf<Pair<String, LlmConnection>>()
-        val queue = mutableListOf<DailyContextScope>()
+        val queue = mutableListOf<DailyContextRequest>()
         val request = RequestDailyContextUseCase(contexts, sources, settings, DailyContextScheduler { queue.add(it) })
         val generate = GenerateDailyContextUseCase(
             contexts, sources,
@@ -535,13 +590,13 @@ class DailyContextUseCasesTest {
             settings,
         )
 
-        suspend fun enqueue(confirmation: DailyContextScope? = null): DailyContextScope {
+        suspend fun enqueue(confirmation: DailyContextScope? = null): DailyContextRequest {
             assertEquals(DailyContextRequestResult.QUEUED, request(DAY, ZONE, confirmation))
             return queue.removeAt(0)
         }
 
-        suspend fun assertStopped(scope: DailyContextScope, code: DailyContextFailureCode) {
-            assertTrue(runCatching { generate(scope) }.isFailure)
+        suspend fun assertStopped(request: DailyContextRequest, code: DailyContextFailureCode) {
+            assertTrue(runCatching { generate(request) }.isFailure)
             assertEquals(DailyContextStatus.FAILED, contexts.value?.status)
             assertEquals(code, contexts.value?.failureCode)
             assertTrue(sent.isEmpty())
@@ -593,42 +648,53 @@ private class FakeDailyContextRepository(
         }
     var savedSources: List<DailyContextSource> = emptyList()
     var onQueued: suspend () -> Unit = {}
-    var onProcessing: suspend () -> Unit = {}
-
+    var afterSave: suspend () -> Unit = {}
+    private var requestId: UUID? = null
 
     override suspend fun find(dayKey: String): DailyContext? = value?.takeIf { it.dayKey == dayKey }
 
-    override suspend fun markQueued(dayKey: String, zoneId: String, updatedAtMillis: Long) {
-        value = placeholder(dayKey, zoneId, DailyContextStatus.QUEUED, updatedAtMillis)
+    override suspend fun findPrevious(dayKey: String): DailyContextRevision? = null
+
+    override suspend fun markQueued(request: DailyContextRequest, updatedAtMillis: Long): Boolean {
+        if (requestId != null) return false
+        requestId = request.id
+        value = placeholder(request.scope.dayKey, request.scope.zoneId, DailyContextStatus.QUEUED, updatedAtMillis)
         onQueued()
+        return true
     }
 
-    override suspend fun markProcessing(
-        dayKey: String,
-        zoneId: String,
-        inputFingerprint: String,
-        updatedAtMillis: Long,
+    override suspend fun markProcessing(request: DailyContextRequest, updatedAtMillis: Long): Boolean {
+        if (request.id != requestId) return false
+        value = checkNotNull(value).copy(status = DailyContextStatus.PROCESSING, updatedAtMillis = updatedAtMillis)
+        return true
+    }
+
+    override suspend fun saveSuccessful(
+        request: DailyContextRequest,
+        context: DailyContext,
+        sources: List<DailyContextSource>,
     ) {
-        onProcessing()
-        value = placeholder(dayKey, zoneId, DailyContextStatus.PROCESSING, updatedAtMillis)
-            .copy(inputFingerprint = inputFingerprint)
-    }
-
-    override suspend fun saveSuccessful(context: DailyContext, sources: List<DailyContextSource>) {
+        if (request.id != requestId) return
+        requestId = null
         value = context
         savedSources = sources
+        afterSave()
     }
 
     override suspend fun markFailed(
-        dayKey: String,
-        zoneId: String,
+        request: DailyContextRequest,
         failureCode: DailyContextFailureCode,
         updatedAtMillis: Long,
     ) {
         currentCoroutineContext().ensureActive()
         markFailedError?.let { throw it }
-        value = placeholder(dayKey, zoneId, DailyContextStatus.FAILED, updatedAtMillis)
-            .copy(failureCode = failureCode)
+        if (request.id != requestId) return
+        requestId = null
+        value = checkNotNull(value).copy(
+            status = DailyContextStatus.FAILED,
+            updatedAtMillis = updatedAtMillis,
+            failureCode = failureCode,
+        )
     }
 
     private fun placeholder(
@@ -680,10 +746,7 @@ private class FakeSettingsRepository(
 
     var onRead: suspend () -> Unit = {}
 
-    override suspend fun connection(): LlmConnection {
-        onRead()
-        return LlmConnection(state.value, key)
-    }
+    override suspend fun connection(): LlmConnection = LlmConnection(state.value, key).also { onRead() }
 
     override suspend fun save(providerId: String, apiKey: String?, baseUrl: String, model: String) {
         key = apiKey ?: key

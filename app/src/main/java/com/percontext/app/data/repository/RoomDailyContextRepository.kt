@@ -10,7 +10,9 @@ import com.percontext.app.domain.dailycontext.DAILY_CONTEXT_SCHEMA_VERSION
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextFailureCode
 import com.percontext.app.domain.dailycontext.DailyContextRepository
+import com.percontext.app.domain.dailycontext.DailyContextRequest
 import com.percontext.app.domain.dailycontext.DailyContextResponseParser
+import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextSource
 import com.percontext.app.domain.dailycontext.DailyContextSourceRepository
 import com.percontext.app.domain.dailycontext.DailyContextStatus
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 class RoomDailyContextRepository(
     private val dao: DailyContextDao,
@@ -34,34 +37,50 @@ class RoomDailyContextRepository(
 
     override suspend fun find(dayKey: String): DailyContext? = dao.find(dayKey)?.let(::toDomain)
 
-    override suspend fun markQueued(dayKey: String, zoneId: String, updatedAtMillis: Long) {
-        dao.upsert(statusEntity(dayKey, zoneId, DailyContextStatus.QUEUED, updatedAtMillis))
-    }
-
-    override suspend fun markProcessing(
-        dayKey: String,
-        zoneId: String,
-        inputFingerprint: String,
-        updatedAtMillis: Long,
-    ) {
-        val processing = statusEntity(dayKey, zoneId, DailyContextStatus.PROCESSING, updatedAtMillis)
-        dao.upsert(
-            processing.copy(
-                inputFingerprint = if (processing.structuredJson == null) {
-                    inputFingerprint
-                } else {
-                    processing.inputFingerprint
-                },
-            ),
+    override suspend fun findPrevious(dayKey: String): DailyContextRevision? = withContext(Dispatchers.IO) {
+        val previous = dao.findPrevious(dayKey) ?: return@withContext null
+        DailyContextRevision(
+            dayKey = previous.dayKey,
+            zoneId = previous.zoneId,
+            content = parser.parse(previous.structuredJson).content,
+            generatedAtMillis = previous.generatedAtMillis,
+            providerId = previous.providerId,
+            model = previous.model,
         )
     }
 
+    override suspend fun markQueued(request: DailyContextRequest, updatedAtMillis: Long): Boolean =
+        dao.queueIfAvailable(
+            DailyContextEntity(
+                dayKey = request.scope.dayKey,
+                zoneId = request.scope.zoneId,
+                title = null,
+                summary = null,
+                structuredJson = null,
+                schemaVersion = DAILY_CONTEXT_SCHEMA_VERSION,
+                providerId = null,
+                model = null,
+                status = DailyContextStatus.QUEUED.name,
+                inputFingerprint = request.scope.inputFingerprint,
+                generatedAtMillis = null,
+                updatedAtMillis = updatedAtMillis,
+                failureCode = null,
+                requestId = request.id.toString(),
+            ),
+        )
+
+    override suspend fun markProcessing(request: DailyContextRequest, updatedAtMillis: Long): Boolean =
+        dao.markProcessing(request.scope.dayKey, request.id.toString(), updatedAtMillis) == 1
+
     override suspend fun saveSuccessful(
+        request: DailyContextRequest,
         context: DailyContext,
         sources: List<DailyContextSource>,
     ) {
         requireNotNull(context.content)
+        requireNotNull(context.structuredJson)
         dao.saveWithSources(
+            requestId = request.id.toString(),
             context = DailyContextEntity(
                 dayKey = context.dayKey,
                 zoneId = context.zoneId,
@@ -90,44 +109,12 @@ class RoomDailyContextRepository(
     }
 
     override suspend fun markFailed(
-        dayKey: String,
-        zoneId: String,
+        request: DailyContextRequest,
         failureCode: DailyContextFailureCode,
         updatedAtMillis: Long,
     ) {
-        dao.upsert(
-            statusEntity(dayKey, zoneId, DailyContextStatus.FAILED, updatedAtMillis)
-                .copy(failureCode = failureCode.name),
-        )
+        dao.markFailed(request.scope.dayKey, request.id.toString(), failureCode.name, updatedAtMillis)
     }
-
-    private suspend fun statusEntity(
-        dayKey: String,
-        zoneId: String,
-        status: DailyContextStatus,
-        updatedAtMillis: Long,
-    ): DailyContextEntity = dao.findEntity(dayKey)?.let { previous ->
-        previous.copy(
-            zoneId = if (previous.structuredJson == null) zoneId else previous.zoneId,
-            status = status.name,
-            updatedAtMillis = updatedAtMillis,
-            failureCode = null,
-        )
-    } ?: DailyContextEntity(
-        dayKey = dayKey,
-        zoneId = zoneId,
-        title = null,
-        summary = null,
-        structuredJson = null,
-        schemaVersion = DAILY_CONTEXT_SCHEMA_VERSION,
-        providerId = null,
-        model = null,
-        status = status.name,
-        inputFingerprint = null,
-        generatedAtMillis = null,
-        updatedAtMillis = updatedAtMillis,
-        failureCode = null,
-    )
 
     private fun toDomain(row: DailyContextRow): DailyContext {
         val entity = row.context

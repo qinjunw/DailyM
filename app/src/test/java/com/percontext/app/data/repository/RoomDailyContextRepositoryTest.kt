@@ -4,11 +4,15 @@ import com.percontext.app.data.db.DailyContextDao
 import com.percontext.app.data.db.DailyContextEntity
 import com.percontext.app.data.db.DailyContextRow
 import com.percontext.app.data.db.DailyContextSourceEntity
+import com.percontext.app.data.db.PreviousDailyContextEntity
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextFailureCode
+import com.percontext.app.domain.dailycontext.DailyContextRequest
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextSource
 import com.percontext.app.domain.dailycontext.DailyContextStatus
+import com.percontext.app.domain.dailycontext.revision
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoomDailyContextRepositoryTest {
@@ -25,7 +30,7 @@ class RoomDailyContextRepositoryTest {
         val repository = RoomDailyContextRepository(dao)
         val context = successfulContext()
 
-        repository.saveSuccessful(
+        repository.storeReview(
             context,
             listOf(
                 DailyContextSource("record_1", "transcript_1", 10L, "第一条", 0),
@@ -49,7 +54,7 @@ class RoomDailyContextRepositoryTest {
             structuredJson = PARAGRAPH_JSON,
         )
 
-        repository.saveSuccessful(context, emptyList())
+        repository.storeReview(context, emptyList())
 
         assertEquals("第一段。\n\n第二段。", requireNotNull(repository.observeDay("2026-08-27").first()).content?.summary)
     }
@@ -58,14 +63,13 @@ class RoomDailyContextRepositoryTest {
     fun `failed refresh changes status without removing last successful content`() = runTest {
         val dao = FakeDailyContextDao()
         val repository = RoomDailyContextRepository(dao)
-        repository.saveSuccessful(
+        repository.storeReview(
             successfulContext(),
             listOf(DailyContextSource("record_1", "transcript_1", 10L, "第一条", 0)),
         )
 
         repository.markFailed(
-            dayKey = "2026-08-27",
-            zoneId = "Asia/Hong_Kong",
+            request = repository.queue(),
             failureCode = DailyContextFailureCode.PROVIDER_ERROR,
             updatedAtMillis = 200L,
         )
@@ -82,17 +86,13 @@ class RoomDailyContextRepositoryTest {
     fun `processing refresh keeps the fingerprint of the displayed successful content`() = runTest {
         val dao = FakeDailyContextDao()
         val repository = RoomDailyContextRepository(dao)
-        repository.saveSuccessful(
+        repository.storeReview(
             successfulContext(),
             listOf(DailyContextSource("record_1", "transcript_1", 10L, "第一条", 0)),
         )
 
-        repository.markProcessing(
-            dayKey = "2026-08-27",
-            zoneId = "Asia/Hong_Kong",
-            inputFingerprint = "replacement-fingerprint",
-            updatedAtMillis = 200L,
-        )
+        val request = repository.queue(fingerprint = "replacement-fingerprint")
+        assertTrue(repository.markProcessing(request, 200L))
 
         val restored = requireNotNull(repository.observeDay("2026-08-27").first())
         assertEquals("fingerprint", restored.inputFingerprint)
@@ -103,15 +103,69 @@ class RoomDailyContextRepositoryTest {
     fun `refresh in another time zone keeps the displayed reviews zone until success`() = runTest {
         val repository = RoomDailyContextRepository(FakeDailyContextDao())
         val original = successfulContext()
-        repository.saveSuccessful(original, emptyList())
-        repository.markQueued(original.dayKey, "UTC", 110L)
+        repository.storeReview(original, emptyList())
+        val request = repository.queue(zone = "UTC", at = 110L)
         assertEquals(original.zoneId, repository.find(original.dayKey)?.zoneId)
-        repository.markProcessing(original.dayKey, "UTC", "new fingerprint", 120L)
+        assertTrue(repository.markProcessing(request, 120L))
         assertEquals(original.zoneId, repository.find(original.dayKey)?.zoneId)
-        repository.markFailed(original.dayKey, "UTC", DailyContextFailureCode.CANCELLED, 130L)
+        repository.markFailed(request, DailyContextFailureCode.CANCELLED, 130L)
         assertEquals(original.zoneId, repository.find(original.dayKey)?.zoneId)
-        repository.saveSuccessful(original.copy(zoneId = "UTC"), emptyList())
+        repository.storeReview(original.copy(zoneId = "UTC"), emptyList())
         assertEquals("UTC", repository.find(original.dayKey)?.zoneId)
+    }
+
+    @Test
+    fun `only a successful refresh advances the previous revision`() = runTest {
+        val dao = FakeDailyContextDao()
+        val repository = RoomDailyContextRepository(dao)
+        val first = successfulContext()
+        val day = first.dayKey
+        repository.storeReview(first, emptyList())
+        assertEquals(null, repository.findPrevious(day))
+
+        val second = first.copy(
+            zoneId = "UTC",
+            content = requireNotNull(first.content).copy(title = "第二版"),
+            structuredJson = COMPLETE_JSON.replace("每日回顾", "第二版"),
+            generatedAtMillis = 200L,
+            providerId = "custom",
+            model = "second-model",
+        )
+        repository.storeReview(second, emptyList())
+        assertEquals(first.revision(), repository.findPrevious(day))
+        assertEquals(null, repository.findPrevious("2026-08-26"))
+
+        listOf(DailyContextFailureCode.PROVIDER_ERROR, DailyContextFailureCode.CANCELLED).forEach { code ->
+            val request = repository.queue("Asia/Tokyo", "third", 210L)
+            assertTrue(repository.markProcessing(request, 220L))
+            repository.markFailed(request, code, 230L)
+            assertEquals(second.revision(), repository.find(day)?.revision())
+            assertEquals(first.revision(), repository.findPrevious(day))
+        }
+
+        val third = first.copy(generatedAtMillis = 300L)
+        repository.storeReview(third, emptyList())
+        assertEquals(third.revision(), repository.find(day)?.revision())
+        assertEquals(second.revision(), repository.findPrevious(day))
+    }
+
+    private suspend fun RoomDailyContextRepository.queue(
+        zone: String = "Asia/Hong_Kong",
+        fingerprint: String = "fingerprint",
+        at: Long = 150L,
+    ): DailyContextRequest {
+        val request = DailyContextRequest(DailyContextScope("2026-08-27", zone, fingerprint, "provider"))
+        assertTrue(markQueued(request, at))
+        return request
+    }
+
+    private suspend fun RoomDailyContextRepository.storeReview(
+        context: DailyContext,
+        sources: List<DailyContextSource>,
+    ) {
+        val request = queue(context.zoneId, checkNotNull(context.inputFingerprint), context.updatedAtMillis - 2)
+        assertTrue(markProcessing(request, context.updatedAtMillis - 1))
+        saveSuccessful(request, context, sources)
     }
 
     private fun successfulContext() = DailyContext(
@@ -147,6 +201,7 @@ class RoomDailyContextRepositoryTest {
 private class FakeDailyContextDao : DailyContextDao {
     private val state = MutableStateFlow<List<DailyContextRow>>(emptyList())
     private var entity: DailyContextEntity? = null
+    private var previous: PreviousDailyContextEntity? = null
     var sources: List<DailyContextSourceEntity> = emptyList()
 
     override fun observeDays(firstDay: String, endExclusive: String) = state.map { rows ->
@@ -163,6 +218,21 @@ private class FakeDailyContextDao : DailyContextDao {
     override suspend fun find(dayKey: String): DailyContextRow? =
         state.value.singleOrNull()?.takeIf { it.context.dayKey == dayKey }
 
+    override suspend fun findPrevious(dayKey: String) = previous?.takeIf { it.dayKey == dayKey }
+
+    override suspend fun retainPrevious(dayKey: String) {
+        val current = findEntity(dayKey) ?: return
+        previous = PreviousDailyContextEntity(
+            current.dayKey,
+            current.zoneId,
+            current.structuredJson ?: return,
+            current.schemaVersion,
+            current.providerId,
+            current.model,
+            current.generatedAtMillis,
+        )
+    }
+
     override suspend fun insertIfAbsent(context: DailyContextEntity): Long {
         if (entity != null) return -1L
         entity = context
@@ -175,6 +245,23 @@ private class FakeDailyContextDao : DailyContextDao {
         entity = context
         publish()
         return 1
+    }
+
+    override suspend fun markProcessing(dayKey: String, requestId: String, updatedAtMillis: Long): Int {
+        val current = findEntity(dayKey)?.takeIf { it.requestId == requestId } ?: return 0
+        return update(current.copy(status = "PROCESSING", updatedAtMillis = updatedAtMillis))
+    }
+
+    override suspend fun markFailed(dayKey: String, requestId: String, failureCode: String, updatedAtMillis: Long) {
+        val current = findEntity(dayKey)?.takeIf { it.requestId == requestId } ?: return
+        update(
+            current.copy(
+                status = "FAILED",
+                requestId = null,
+                failureCode = failureCode,
+                updatedAtMillis = updatedAtMillis,
+            ),
+        )
     }
 
     override suspend fun deleteSources(dayKey: String) {

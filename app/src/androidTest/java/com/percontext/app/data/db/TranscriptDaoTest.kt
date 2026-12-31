@@ -79,15 +79,15 @@ class TranscriptDaoTest {
         transcriptDao.insertSegments(listOf(segment("old", "。").copy(transcriptId = legacy.id)))
         val contexts = database.dailyContextDao()
         val day = "2026-08-27"
-        contexts.saveWithSources(
+        contexts.insertIfAbsent(
             DailyContextEntity(
                 dayKey = day, zoneId = "Asia/Hong_Kong", title = "当天", summary = "旧摘要",
                 structuredJson = "{}", schemaVersion = "daily_context.v1", providerId = null,
                 model = null, status = "SUCCEEDED", inputFingerprint = "original",
                 generatedAtMillis = 5L, updatedAtMillis = 5L, failureCode = null,
             ),
-            listOf(DailyContextSourceEntity(day, "record_1", legacy.id, 0, 1L)),
         )
+        contexts.insertSources(listOf(DailyContextSourceEntity(day, "record_1", legacy.id, 0, 1L)))
 
         assertEquals(1, transcriptDao.queueIfRequestable("record_1", "first"))
         assertEquals(1, transcriptDao.updateStatus("record_1", "first", "NO_SPEECH"))

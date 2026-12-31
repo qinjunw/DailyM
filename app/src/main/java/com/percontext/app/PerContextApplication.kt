@@ -20,6 +20,7 @@ import com.percontext.app.data.settings.createLlmSettingsRepository
 import com.percontext.app.domain.asr.RequestTranscriptionUseCase
 import com.percontext.app.domain.asr.TranscribeRecordUseCase
 import com.percontext.app.domain.asr.TranscriptionRequest
+import com.percontext.app.domain.dailycontext.DailyContextRequest
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.GenerateDailyContextUseCase
 import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
@@ -164,6 +165,9 @@ class AppContainer(
     override suspend fun deleteRecording(recordId: String): RecordingDeletion =
         deleteRecordingUseCase(recordId)
 
+    override suspend fun previousDailyContext(dayKey: String) =
+        dailyContextRepository.findPrevious(dayKey)
+
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,
@@ -181,5 +185,5 @@ class AppContainer(
 
     suspend fun transcribeRecord(request: TranscriptionRequest) = transcribeRecordUseCase(request)
 
-    suspend fun generateDailyContext(scope: DailyContextScope) = generateDailyContextUseCase(scope)
+    suspend fun generateDailyContext(request: DailyContextRequest) = generateDailyContextUseCase(request)
 }

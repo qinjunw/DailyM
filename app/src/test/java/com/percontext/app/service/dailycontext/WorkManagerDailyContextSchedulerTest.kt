@@ -39,8 +39,8 @@ class WorkManagerDailyContextSchedulerTest {
     }
 
     @Test
-    fun `same local day keeps a single generation task`() {
-        assertEquals(ExistingWorkPolicy.KEEP, DAILY_CONTEXT_WORK_POLICY)
+    fun `a new same-day request replaces work still reporting its result`() {
+        assertEquals(ExistingWorkPolicy.REPLACE, DAILY_CONTEXT_WORK_POLICY)
         assertEquals("daily_context_2026-08-27", dailyContextWorkName("2026-08-27"))
     }
 }

@@ -16,10 +16,11 @@ class GenerateDailyContextUseCase(
     private val responseParser: DailyContextResponseParser = DailyContextResponseParser(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend operator fun invoke(scope: DailyContextScope) {
-        val (dayKey, zoneId, fingerprint) = scope
+    suspend operator fun invoke(request: DailyContextRequest) {
+        val (dayKey, zoneId, fingerprint, providerFingerprint) = request.scope
         try {
-            if (fingerprint.isBlank() || scope.providerFingerprint.isBlank()) {
+            if (!contextRepository.markProcessing(request, clock())) return
+            if (fingerprint.isBlank() || providerFingerprint.isBlank()) {
                 throw DailyContextGenerationException(DailyContextFailureCode.UNCONFIRMED)
             }
             val sources = sourceRepository.orderedSources(dayKey, zoneId)
@@ -27,18 +28,18 @@ class GenerateDailyContextUseCase(
                 throw DailyContextGenerationException(DailyContextFailureCode.SOURCES_CHANGED)
             }
             val connection = settingsRepository.connection()
-            if (connection.providerFingerprint() != scope.providerFingerprint) {
+            if (connection.providerFingerprint() != providerFingerprint) {
                 throw DailyContextGenerationException(DailyContextFailureCode.PROVIDER_CHANGED)
             }
             if (connection.apiKey == null) throw LlmConfigurationException("Missing API key")
 
-            contextRepository.markProcessing(dayKey, zoneId, fingerprint, clock())
-            val request = payloadBuilder.build(dayKey, zoneId, sources)
+            val payload = payloadBuilder.build(dayKey, zoneId, sources)
             currentCoroutineContext().ensureActive()
-            val response = llmProvider.generate(request, connection)
+            val response = llmProvider.generate(payload, connection)
             val parsed = responseParser.parse(response.content)
             val now = clock()
             contextRepository.saveSuccessful(
+                request = request,
                 context = DailyContext(
                     dayKey = dayKey,
                     zoneId = zoneId,
@@ -55,12 +56,11 @@ class GenerateDailyContextUseCase(
                 sources = sources,
             )
         } catch (cancellation: CancellationException) {
-            contextRepository.markCancelled(scope, cancellation, clock)
+            contextRepository.markCancelled(request, cancellation, clock)
             throw cancellation
         } catch (error: Throwable) {
             contextRepository.markFailed(
-                dayKey = dayKey,
-                zoneId = zoneId,
+                request = request,
                 failureCode = when (error) {
                     is DailyContextGenerationException -> error.failureCode
                     is InvalidDailyContextResponseException -> DailyContextFailureCode.INVALID_RESPONSE
