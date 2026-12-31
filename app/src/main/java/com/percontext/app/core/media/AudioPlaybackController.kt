@@ -71,7 +71,8 @@ class AudioPlaybackController(context: Context) : PlaybackController {
     }
 
     override fun toggle(record: VoiceRecord) {
-        if (mutableState.value.recordId != record.id) {
+        val current = mutableState.value
+        if (current.recordId != record.id || current.error != null) {
             selectedDurationMillis = record.durationMillis
             mutableState.value = PlaybackState(
                 recordId = record.id,

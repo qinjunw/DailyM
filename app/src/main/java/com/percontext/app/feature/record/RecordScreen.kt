@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.percontext.app.core.util.formatDuration
 import com.percontext.app.core.util.formatRecordDate
+import com.percontext.app.core.util.formatRecordTime
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.ui.component.DailyPageScaffold
@@ -48,7 +49,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val timelineDate = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
-private val timelineTime = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.CHINA)
 
 @Composable
 fun RecordRoute(
@@ -247,7 +247,7 @@ fun RecordScreen(
                         items(records, key = VoiceRecord::id) { record ->
                             RecordingCard(
                                 record = record,
-                                time = Instant.ofEpochMilli(record.createdAtMillis).atZone(zone).format(timelineTime),
+                                time = formatRecordTime(record.createdAtMillis, zone),
                                 playback = state.playback,
                                 loadAudioSize = loadAudioSize,
                                 onTogglePlayback = { onTogglePlayback(record) },

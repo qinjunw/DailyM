@@ -626,7 +626,7 @@ class RecordScreenTest {
 
         composeRule.onNodeWithText("时长 00:01").assertIsDisplayed()
         composeRule.onNodeWithText("大小未知").assertIsDisplayed()
-        composeRule.onNodeWithText("转写失败，录音已保留").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("转写失败").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("重试转写").performClick()
         composeRule.runOnIdle {
             current = record(2).copy(transcriptStatus = TranscriptStatus.NO_SPEECH)

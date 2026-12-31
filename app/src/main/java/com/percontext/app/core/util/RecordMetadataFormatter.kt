@@ -1,6 +1,9 @@
 package com.percontext.app.core.util
 
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -18,6 +21,11 @@ fun formatFileSize(bytes: Long?): String {
     val pattern = if (value >= 10 || value % 1.0 == 0.0) "%.0f" else "%.1f"
     return "${String.format(Locale.ROOT, pattern, value)} ${unit.second}"
 }
+
+private val recordTime = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.CHINA)
+
+fun formatRecordTime(timestampMillis: Long, zone: ZoneId): String =
+    Instant.ofEpochMilli(timestampMillis).atZone(zone).format(recordTime)
 
 fun formatRecordDate(
     timestampMillis: Long,

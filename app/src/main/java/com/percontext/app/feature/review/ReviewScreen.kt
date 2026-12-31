@@ -62,7 +62,6 @@ import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.dailycontext.revision
-import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.feature.record.RecordViewModel
 import com.percontext.app.ui.component.CalendarDayLayout
 import com.percontext.app.ui.component.DailyPageScaffold
@@ -417,9 +416,7 @@ private fun SelectedDaySection(
     val count = state.selectedRecordings.size
     val available = state.selectedTranscriptCount
     val today = state.selectedDayKey == state.todayDayKey
-    val anyRunning = state.selectedRecordings.any {
-        it.transcriptStatus == TranscriptStatus.QUEUED || it.transcriptStatus == TranscriptStatus.PROCESSING
-    }
+    val anyRunning = state.selectedRecordings.any { it.transcriptStatus.isActive }
     val (nextStep, onAction) = when {
         available > 0 && state.providerName == null -> "设置模型服务" to onOpenSettings
         available > 0 -> null to onRequestDailyContext

@@ -695,7 +695,9 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
         state.value = PlaybackState(recordId = record.id, isPlaying = true)
     }
     override fun seekTo(recordId: String, fraction: Float) = Unit
-    override fun stop(recordId: String) { state.value = PlaybackState() }
+    override fun stop(recordId: String) {
+        if (state.value.recordId == recordId) state.value = PlaybackState()
+    }
     override fun release() = Unit
     override suspend fun previousDailyContext(dayKey: String) = null
     override suspend fun requestDailyContext(

@@ -229,29 +229,32 @@ internal fun RecordingCard(
     }
 }
 
+internal val TranscriptStatus.statusText: String
+    get() = when (this) {
+        TranscriptStatus.NOT_REQUESTED -> "未转写"
+        TranscriptStatus.SUCCEEDED -> "已转写"
+        TranscriptStatus.QUEUED -> "等待转写"
+        TranscriptStatus.PROCESSING -> "正在转写"
+        TranscriptStatus.NO_SPEECH -> "未识别到有效语音"
+        TranscriptStatus.FAILED -> "转写失败"
+    }
+
 @Composable
 private fun TranscriptionStatus(
     status: TranscriptStatus,
     onRetry: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val message = when (status) {
-        TranscriptStatus.NOT_REQUESTED, TranscriptStatus.SUCCEEDED -> return
-        TranscriptStatus.QUEUED -> "等待转写"
-        TranscriptStatus.PROCESSING -> "正在转写"
-        TranscriptStatus.NO_SPEECH -> "未识别到有效语音"
-        TranscriptStatus.FAILED -> "转写失败，录音已保留"
-    }
-    val active = status == TranscriptStatus.QUEUED || status == TranscriptStatus.PROCESSING
+    if (status == TranscriptStatus.NOT_REQUESTED || status == TranscriptStatus.SUCCEEDED) return
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text = message,
+            text = status.statusText,
             modifier = Modifier.weight(1f),
             color = if (status == TranscriptStatus.FAILED) MaterialTheme.colorScheme.error else MutedColor,
             style = MaterialTheme.typography.bodyMedium,
         )
-        TextButton(onClick = if (active) onCancel else onRetry) {
-            Text(if (active) "取消转写" else "重试转写", color = LocalColor)
+        TextButton(onClick = if (status.isActive) onCancel else onRetry) {
+            Text(if (status.isActive) "取消转写" else "重试转写", color = LocalColor)
         }
     }
 }

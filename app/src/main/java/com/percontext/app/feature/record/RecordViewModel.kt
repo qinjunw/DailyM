@@ -12,6 +12,9 @@ import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 private const val PAGE_SIZE = 30
@@ -39,6 +43,7 @@ class RecordViewModel(
 ) : ViewModel() {
     private val mutableMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
+    private val transcriptionChecks = mutableMapOf<String, Job>()
     private val limit = MutableStateFlow(PAGE_SIZE)
     val messages: Flow<String> = mutableMessages
     val playback: StateFlow<PlaybackState> = playbackController.state
@@ -144,16 +149,21 @@ class RecordViewModel(
         playbackController.toggle(record)
     }
 
-    suspend fun toggleDayPlayback(recordId: String) {
-        try {
-            val record = gateway.findRecording(recordId)
-            if (record == null) mutableMessages.emit("找不到这段录音")
-            else playbackController.toggle(record)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            mutableMessages.emit("无法播放这段录音")
+    suspend fun toggleDayPlayback(recordId: String): Boolean = try {
+        val record = gateway.findRecording(recordId)
+        currentCoroutineContext().ensureActive()
+        if (record == null) {
+            mutableMessages.emit("找不到这段录音")
+            false
+        } else {
+            playbackController.toggle(record)
+            true
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        mutableMessages.emit("无法播放这段录音")
+        false
     }
 
     fun stopPlayback(recordId: String) {
@@ -167,14 +177,19 @@ class RecordViewModel(
     fun requestTranscription(record: VoiceRecord) = requestTranscription(record.id, record.transcriptStatus)
 
     fun requestTranscription(recordId: String, status: TranscriptStatus) {
-        if (status == TranscriptStatus.QUEUED ||
-            status == TranscriptStatus.PROCESSING ||
-            status == TranscriptStatus.SUCCEEDED
-        ) return
+        if (status.isActive || status == TranscriptStatus.SUCCEEDED) return
 
         viewModelScope.launch {
+            val check = coroutineContext.job
+            if (transcriptionChecks.putIfAbsent(recordId, check) != null) return@launch
             try {
-                if (!gateway.isTranscriptionAvailable()) {
+                val available = try {
+                    gateway.isTranscriptionAvailable()
+                } finally {
+                    transcriptionChecks.remove(recordId, check)
+                }
+                ensureActive()
+                if (!available) {
                     mutableMessages.emit("SenseVoice 本地模型尚未安装或不可用")
                 } else {
                     gateway.requestTranscription(recordId)
@@ -182,7 +197,7 @@ class RecordViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                mutableMessages.emit("未能启动本地转写，录音已保留")
+                mutableMessages.emit("未能启动本地转写，请稍后重试")
             }
         }
     }
@@ -190,7 +205,9 @@ class RecordViewModel(
     fun cancelTranscription(recordId: String) {
         viewModelScope.launch {
             try {
-                if (!gateway.cancelTranscription(recordId)) {
+                val check = transcriptionChecks.remove(recordId)
+                check?.cancel()
+                if (!gateway.cancelTranscription(recordId) && check == null) {
                     mutableMessages.emit("转写任务已结束或已取消")
                 }
             } catch (cancelled: CancellationException) {

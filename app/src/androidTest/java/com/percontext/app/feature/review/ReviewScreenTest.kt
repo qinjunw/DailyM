@@ -80,7 +80,10 @@ class ReviewScreenTest {
     fun selectedDayPlaysTranscribesAndOpensTextWithoutSendingAReview() {
         val events = mutableListOf<String>()
         val actions = DayRecordingActions(
-            toggle = { events += "play:$it" },
+            toggle = {
+                events += "play:$it"
+                true
+            },
             transcribe = { id, _ -> events += "transcribe:$id" },
             transcript = { "当天原文 $it" },
         )

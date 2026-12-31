@@ -10,18 +10,23 @@ import com.percontext.app.domain.recording.PendingSave
 import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -79,6 +84,99 @@ class RecordViewModelTest {
         assertEquals(listOf("play:r89"), events)
         assertEquals(listOf("r89"), gateway.transcriptionRequests)
         assertTrue(gateway.requestedLimits.isEmpty())
+    }
+
+    @Test
+    fun `another recording can queue while repeated taps on one recording share a model check`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val gateway = FakeRecordingFeatureGateway()
+        var checks = 0
+        val service = object : RecordingFeatureGateway by gateway {
+            override suspend fun isTranscriptionAvailable(): Boolean {
+                if (++checks == 1) release.await()
+                return true
+            }
+        }
+        val viewModel = RecordViewModel(service, FakePlaybackController())
+
+        viewModel.requestTranscription(record())
+        viewModel.requestTranscription("record_1", TranscriptStatus.NOT_REQUESTED)
+        viewModel.requestTranscription("record_2", TranscriptStatus.FAILED)
+        assertEquals(listOf("record_2"), gateway.transcriptionRequests)
+        release.complete(Unit)
+        viewModel.cancelTranscription("record_1")
+
+        assertEquals(2, checks)
+        assertEquals(listOf("record_2", "record_1"), gateway.transcriptionRequests)
+    }
+
+    @Test
+    fun `cancelling a pending check suppresses its late result and allows an immediate retry`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val gateway = FakeRecordingFeatureGateway()
+        var checks = 0
+        val service = object : RecordingFeatureGateway by gateway {
+            override suspend fun isTranscriptionAvailable(): Boolean {
+                if (++checks == 1) withContext(NonCancellable) { release.await() }
+                return true
+            }
+        }
+        val viewModel = RecordViewModel(service, FakePlaybackController())
+
+        viewModel.requestTranscription(record())
+        viewModel.cancelTranscription("record_1")
+        viewModel.requestTranscription(record())
+        assertEquals(listOf("record_1"), gateway.transcriptionRequests)
+        release.complete(Unit)
+
+        assertEquals(listOf("record_1"), gateway.transcriptionRequests)
+    }
+
+    @Test
+    fun `cancel lets the gateway finish an in-flight enqueue before removing it`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val queue = Mutex()
+        val service = object : RecordingFeatureGateway by FakeRecordingFeatureGateway() {
+            override suspend fun requestTranscription(recordId: String) = queue.withLock {
+                events += "enqueue"
+                release.await()
+                events += "queued"
+                true
+            }
+
+            override suspend fun cancelTranscription(recordId: String) = queue.withLock {
+                events += "cancel"
+                true
+            }
+        }
+        val viewModel = RecordViewModel(service, FakePlaybackController())
+
+        viewModel.requestTranscription(record())
+        viewModel.cancelTranscription("record_1")
+        release.complete(Unit)
+
+        assertEquals(listOf("enqueue", "queued", "cancel"), events)
+    }
+
+    @Test
+    fun `cancelled day playback cannot start after the lookup returns`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val service = object : RecordingFeatureGateway by FakeRecordingFeatureGateway() {
+            override suspend fun findRecording(recordId: String): VoiceRecord {
+                withContext(NonCancellable) { release.await() }
+                return record()
+            }
+        }
+        val events = mutableListOf<String>()
+        val viewModel = RecordViewModel(service, FakePlaybackController(events))
+
+        val lookup = launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.toggleDayPlayback("record_1") }
+        lookup.cancel()
+        release.complete(Unit)
+        lookup.join()
+
+        assertEquals(emptyList<String>(), events)
     }
 
     @Test

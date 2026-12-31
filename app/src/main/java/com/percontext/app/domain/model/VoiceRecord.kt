@@ -34,5 +34,7 @@ enum class TranscriptStatus {
     PROCESSING,
     SUCCEEDED,
     NO_SPEECH,
-    FAILED,
+    FAILED;
+
+    val isActive: Boolean get() = this == QUEUED || this == PROCESSING
 }

@@ -50,19 +50,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.percontext.app.R
 import com.percontext.app.core.media.PlaybackState
 import com.percontext.app.core.util.formatDuration
+import com.percontext.app.core.util.formatRecordTime
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.feature.record.TranscriptDialog
+import com.percontext.app.feature.record.statusText
 import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
 import com.percontext.app.ui.theme.LocalColor
 import com.percontext.app.ui.theme.MutedColor
 import com.percontext.app.ui.theme.RecordColor
 import com.percontext.app.ui.theme.SurfaceColor
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,7 +72,7 @@ import kotlinx.coroutines.launch
 internal class DayRecordingActions(
     val playback: StateFlow<PlaybackState> = MutableStateFlow(PlaybackState()),
     val messages: Flow<String> = emptyFlow(),
-    val toggle: suspend (String) -> Unit = {},
+    val toggle: suspend (String) -> Boolean = { false },
     val stop: (String) -> Unit = {},
     val seek: (String, Float) -> Unit = { _, _ -> },
     val transcribe: (String, TranscriptStatus) -> Unit = { _, _ -> },
@@ -92,12 +92,17 @@ internal fun DayRecordingListDialog(
     val scope = rememberCoroutineScope()
     val messages = remember { SnackbarHostState() }
     var openedTranscript by remember { mutableStateOf<RecordingSummary?>(null) }
-    var lastPlayed by remember { mutableStateOf<String?>(null) }
+    val zone = remember(zoneId) { ZoneId.of(zoneId) }
+    var playLookup by remember(actions) { mutableStateOf<Job?>(null) }
+    var lastPlayed by remember(actions) { mutableStateOf<String?>(null) }
     LaunchedEffect(actions) {
         actions.messages.collect(messages::showSnackbar)
     }
     DisposableEffect(actions) {
-        onDispose { lastPlayed?.let(actions.stop) }
+        onDispose {
+            playLookup?.cancel()
+            lastPlayed?.let(actions.stop)
+        }
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -181,18 +186,21 @@ internal fun DayRecordingListDialog(
                                 val id = recording.recordId
                                 DayRecordingRow(
                                     recording = recording,
-                                    zoneId = zoneId,
+                                    zone = zone,
                                     playback = playback.takeIf { it.recordId == id },
                                     onPlay = {
-                                        lastPlayed = id
-                                        scope.launch { actions.toggle(id) }
+                                        playLookup?.cancel()
+                                        playLookup = scope.launch {
+                                            if (actions.toggle(id)) lastPlayed = id
+                                        }
                                     },
                                     onSeek = { actions.seek(id, it) },
                                     onAction = {
-                                        when (recording.transcriptStatus) {
-                                            TranscriptStatus.SUCCEEDED -> openedTranscript = recording
-                                            TranscriptStatus.QUEUED, TranscriptStatus.PROCESSING -> actions.cancel(id)
-                                            else -> actions.transcribe(id, recording.transcriptStatus)
+                                        val status = recording.transcriptStatus
+                                        when {
+                                            status == TranscriptStatus.SUCCEEDED -> openedTranscript = recording
+                                            status.isActive -> actions.cancel(id)
+                                            else -> actions.transcribe(id, status)
                                         }
                                     },
                                 )
@@ -218,19 +226,18 @@ internal fun DayRecordingListDialog(
 @Composable
 private fun DayRecordingRow(
     recording: RecordingSummary,
-    zoneId: String,
+    zone: ZoneId,
     playback: PlaybackState?,
     onPlay: () -> Unit,
     onSeek: (Float) -> Unit,
     onAction: () -> Unit,
 ) {
-    val (status, action) = when (recording.transcriptStatus) {
-        TranscriptStatus.SUCCEEDED -> "已转写" to "查看转写"
-        TranscriptStatus.QUEUED -> "等待转写" to "取消转写"
-        TranscriptStatus.PROCESSING -> "正在转写" to "取消转写"
-        TranscriptStatus.NO_SPEECH -> "未识别到有效语音" to "重试"
-        TranscriptStatus.FAILED -> "转写失败" to "重试"
-        TranscriptStatus.NOT_REQUESTED -> "未转写" to "转写"
+    val status = recording.transcriptStatus
+    val action = when {
+        status == TranscriptStatus.SUCCEEDED -> "查看转写"
+        status == TranscriptStatus.NOT_REQUESTED -> "转写"
+        status.isActive -> "取消转写"
+        else -> "重试"
     }
     val playing = playback?.isPlaying == true
     val id = recording.recordId
@@ -255,7 +262,7 @@ private fun DayRecordingRow(
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = formatReviewRecordingTime(recording.recordedAtMillis, zoneId),
+                    text = formatRecordTime(recording.recordedAtMillis, zone),
                     color = InkColor,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -267,11 +274,11 @@ private fun DayRecordingRow(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = status,
-                    color = when (recording.transcriptStatus) {
-                        TranscriptStatus.SUCCEEDED -> LocalColor
-                        TranscriptStatus.PROCESSING, TranscriptStatus.QUEUED -> RecordColor
-                        TranscriptStatus.FAILED -> MaterialTheme.colorScheme.error
+                    text = status.statusText,
+                    color = when {
+                        status == TranscriptStatus.SUCCEEDED -> LocalColor
+                        status.isActive -> RecordColor
+                        status == TranscriptStatus.FAILED -> MaterialTheme.colorScheme.error
                         else -> MutedColor
                     },
                     style = MaterialTheme.typography.labelMedium,
@@ -292,8 +299,3 @@ private fun DayRecordingRow(
         }
     }
 }
-
-private val dayRecordingTime = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.CHINA)
-
-internal fun formatReviewRecordingTime(epochMillis: Long, zoneId: String): String =
-    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.of(zoneId)).format(dayRecordingTime)
