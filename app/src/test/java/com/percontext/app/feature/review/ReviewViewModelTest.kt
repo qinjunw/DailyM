@@ -8,6 +8,7 @@ import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
+import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.feature.record.MainDispatcherRule
@@ -15,12 +16,14 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Calendar
 import java.util.TimeZone
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -284,6 +287,46 @@ class ReviewViewModelTest {
     }
 
     @Test
+    fun `saving settings keeps the selected day and a stale day action cannot send another day`() = runTest {
+        val gateway = FakeReviewGateway()
+        val instant = hongKongInstant(2026, Calendar.AUGUST, 27)
+        val viewModel = ReviewViewModel(gateway) { ReviewTimeSnapshot(instant, "Asia/Hong_Kong") }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { }
+        }
+        viewModel.selectDay("2026-08-22")
+        assertEquals(null, viewModel.uiState.value.providerName)
+        gateway.providerSettings.value = LlmSettings(hasApiKey = true)
+        viewModel.onScreenResumed()
+        assertEquals("2026-08-22", viewModel.uiState.value.selectedDayKey)
+        assertEquals("DeepSeek", viewModel.uiState.value.providerName)
+        viewModel.requestDailyContext("2026-08-27", "Asia/Hong_Kong")
+        assertEquals(0, gateway.requests.size)
+        viewModel.requestDailyContext()
+        assertEquals("2026-08-22", gateway.requests.single().first)
+        assertEquals(1, gateway.readMonths.size)
+    }
+
+    @Test
+    fun `a tap on the previous month while loading cannot change the new selection`() = runTest {
+        val gateway = FakeReviewGateway()
+        val instant = hongKongInstant(2026, Calendar.AUGUST, 27)
+        val viewModel = ReviewViewModel(gateway) { ReviewTimeSnapshot(instant, "Asia/Hong_Kong") }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { }
+        }
+        val loading = CompletableDeferred<Unit>()
+        gateway.beforeMonth = { loading.await() }
+        viewModel.nextMonth()
+        assertEquals("2026-08-27", viewModel.uiState.value.selectedDayKey)
+        viewModel.selectDay("2026-08-22")
+        loading.complete(Unit)
+
+        assertEquals("2026-09-01", viewModel.uiState.value.selectedDayKey)
+        assertFalse("2026-08-22" in gateway.readDays)
+    }
+
+    @Test
     fun `switching days keeps the monthly query and switching months uses local midnights`() = runTest {
         val zone = "America/New_York"
         val gateway = FakeReviewGateway()
@@ -405,6 +448,8 @@ private class FakeReviewGateway(
     private val recordings: List<RecordingSummary> = emptyList(),
     private val requestResults: ArrayDeque<DailyContextRequestResult> = ArrayDeque(),
 ) : ReviewFeatureGateway {
+    override val providerSettings = MutableStateFlow(LlmSettings())
+    var beforeMonth: suspend () -> Unit = {}
     val readMonths = mutableListOf<Pair<Long, Long>>()
     val readMarkers = mutableListOf<Pair<String, String>>()
     val readDays = mutableListOf<String>()
@@ -429,7 +474,7 @@ private class FakeReviewGateway(
             recordings.filter { it.recordedAtMillis in startMillis until endExclusiveMillis }
                 .sortedByDescending { it.recordedAtMillis }
                 .groupBy { dayKeyAt(it.recordedAtMillis, zoneId) },
-        )
+        ).onStart { beforeMonth() }
     }
 
     val requests = mutableListOf<Triple<String, String, DailyContextScope?>>()

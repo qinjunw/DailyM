@@ -83,6 +83,8 @@ fun PerContextApp(
                     } else {
                         ReviewRoute(
                             viewModel = reviewViewModel,
+                            recordViewModel = recordViewModel,
+                            onOpenRecorder = { selectedTab = AppTab.RECORD },
                             onOpenSettings = { settingsOpen = true },
                         )
                     }

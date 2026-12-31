@@ -97,7 +97,8 @@ class AppearanceIntegrationTest {
                 selectTab("回顾")
                 assertBackground(theme, darkTheme)
                 composeRule.onNodeWithTag("selected_day_recordings").assertIsDisplayed()
-                composeRule.onNodeWithText("生成回顾").assertIsDisplayed()
+                composeRule.onNodeWithText("去记录").assertIsDisplayed()
+                composeRule.onNodeWithText("生成回顾").assertDoesNotExist()
                 composeRule.onNodeWithText("0 段录音").assertExists()
                 saveScreenshot(screenshotDirectory, theme, darkTheme, "review")
             }

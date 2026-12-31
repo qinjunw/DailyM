@@ -114,7 +114,7 @@ internal fun DailyPageScaffold(
                 .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
         ) {
             val available = (maxHeight - 98.dp).coerceAtLeast(0.dp)
-            val detailsReserve = minOf(160.dp, available / 3f)
+            val detailsReserve = minOf(170.dp, available * 0.38f)
             val metrics = dailyPanelMetrics(maxWidth, available - detailsReserve)
             Column(Modifier.fillMaxSize().testTag("daily_page")) {
                 CompactPageHeader(onOpenSettings)

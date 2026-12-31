@@ -13,7 +13,7 @@ class ReviewRecordingTimeFormatterTest {
             set(2026, Calendar.AUGUST, 31, 23, 30)
         }.timeInMillis
 
-        assertEquals("23:30", formatReviewRecordingTime(recordedAt, "UTC"))
-        assertEquals("08:30", formatReviewRecordingTime(recordedAt, "Asia/Tokyo"))
+        assertEquals("23:30:00", formatReviewRecordingTime(recordedAt, "UTC"))
+        assertEquals("08:30:00", formatReviewRecordingTime(recordedAt, "Asia/Tokyo"))
     }
 }

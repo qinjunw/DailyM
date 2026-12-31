@@ -7,16 +7,19 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.percontext.app.domain.llm.LlmConnection
 import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.llm.LlmSettingsRepository
-import com.percontext.app.domain.llm.LlmConnection
 import com.percontext.app.domain.llm.validateCustomLlmConfiguration
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.llmSettingsDataStore by preferencesDataStore(name = "llm_settings")
 
@@ -30,14 +33,19 @@ class DataStoreLlmSettingsRepository(
     private val dataStore: DataStore<Preferences>,
     private val secretCipher: SecretCipher,
 ) : LlmSettingsRepository {
-    override val settings: Flow<LlmSettings> = dataStore.safeData().map(::toSettings)
+    override val settings: Flow<LlmSettings> = dataStore.safeData().map { preferences ->
+        val provider = preferences.selectedProvider()
+        val key = decryptApiKey(preferences, provider)
+        preferences.toSettings(provider, !key.isNullOrBlank())
+    }.flowOn(Dispatchers.IO)
 
     override suspend fun current(): LlmSettings = settings.first()
 
-    override suspend fun connection(): LlmConnection {
+    override suspend fun connection(): LlmConnection = withContext(Dispatchers.IO) {
         val preferences = dataStore.safeData().first()
-        val settings = toSettings(preferences)
-        return LlmConnection(settings, decryptApiKey(preferences, settings.providerId))
+        val provider = preferences.selectedProvider()
+        val key = decryptApiKey(preferences, provider)
+        LlmConnection(preferences.toSettings(provider, !key.isNullOrBlank()), key)
     }
 
     override suspend fun save(providerId: String, apiKey: String?, baseUrl: String, model: String) {
@@ -49,7 +57,9 @@ class DataStoreLlmSettingsRepository(
         require(trimmedKey == null || (trimmedKey.length <= 8192 && trimmedKey.none(Char::isISOControl))) {
             "API Key 格式无效"
         }
-        val encrypted = trimmedKey?.let { secretCipher.encrypt(it.toByteArray(Charsets.UTF_8)) }
+        val encrypted = trimmedKey?.let {
+            withContext(Dispatchers.IO) { secretCipher.encrypt(it.toByteArray(Charsets.UTF_8)) }
+        }
         dataStore.edit { preferences ->
             if (custom != null) {
                 require(preferences[CUSTOM_BASE_URL] == custom.baseUrl || encrypted != null) {
@@ -66,9 +76,8 @@ class DataStoreLlmSettingsRepository(
         }
     }
 
-    override suspend fun apiKey(providerId: String): String? {
-        val preferences = dataStore.safeData().first()
-        return decryptApiKey(preferences, providerId)
+    override suspend fun apiKey(providerId: String): String? = withContext(Dispatchers.IO) {
+        decryptApiKey(dataStore.safeData().first(), providerId)
     }
 
     private fun decryptApiKey(preferences: Preferences, providerId: String): String? {
@@ -87,18 +96,16 @@ class DataStoreLlmSettingsRepository(
         }
     }
 
-    private fun toSettings(preferences: Preferences): LlmSettings {
-        val providerId = preferences[SELECTED_PROVIDER]
-            ?.takeIf { LlmProviderPresets.find(it) != null }
+    private fun Preferences.selectedProvider(): String =
+        this[SELECTED_PROVIDER]?.takeIf { LlmProviderPresets.find(it) != null }
             ?: LlmProviderPresets.deepSeek.id
-        return LlmSettings(
-            providerId = providerId,
-            hasApiKey = preferences[ciphertextKey(providerId)] != null &&
-                preferences[ivKey(providerId)] != null,
-            baseUrl = preferences[CUSTOM_BASE_URL].orEmpty(),
-            model = preferences[CUSTOM_MODEL].orEmpty(),
-        )
-    }
+
+    private fun Preferences.toSettings(providerId: String, hasApiKey: Boolean) = LlmSettings(
+        providerId = providerId,
+        hasApiKey = hasApiKey,
+        baseUrl = this[CUSTOM_BASE_URL].orEmpty(),
+        model = this[CUSTOM_MODEL].orEmpty(),
+    )
 
     private fun DataStore<Preferences>.safeData(): Flow<Preferences> = data.catch { error ->
         if (error is IOException) emit(emptyPreferences()) else throw error

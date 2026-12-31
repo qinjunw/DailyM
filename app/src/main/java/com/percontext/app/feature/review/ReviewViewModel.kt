@@ -9,6 +9,7 @@ import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
+import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import java.io.OutputStream
@@ -42,6 +43,7 @@ data class ReviewUiState(
     val selectedTranscriptCount: Int,
     val selectedRecordings: List<RecordingSummary>,
     val selectedContext: DailyContext?,
+    val providerName: String? = null,
     val todayDayKey: String,
     val zoneId: String,
 )
@@ -131,6 +133,15 @@ class ReviewViewModel(
                     zoneId = zoneId,
                 )
             }
+        }
+        .combine(gateway.providerSettings) { state, settings ->
+            val provider = LlmProviderPresets.find(settings.providerId)
+            val name = when {
+                !settings.hasApiKey || provider == null -> null
+                provider == LlmProviderPresets.custom -> "自定义服务"
+                else -> provider.displayName
+            }
+            state.copy(providerName = name)
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -155,7 +166,9 @@ class ReviewViewModel(
     fun nextMonth() = changeMonth(1)
 
     fun selectDay(dayKey: String) {
-        calendarState.value = calendarState.value.copy(selectedDayKey = dayKey)
+        val current = calendarState.value
+        if (dayKey !in current.month) return
+        calendarState.value = current.copy(selectedDayKey = dayKey)
         mutableRegenerationConfirmation.value = null
     }
 
@@ -199,9 +212,13 @@ class ReviewViewModel(
         }
     }
 
-    fun requestDailyContext() {
+    fun requestDailyContext(
+        dayKey: String = calendarState.value.selectedDayKey,
+        zoneId: String = calendarState.value.zoneId,
+    ) {
         val current = calendarState.value
-        enqueueDailyContext(current.selectedDayKey, current.zoneId)
+        if (dayKey != current.selectedDayKey || zoneId != current.zoneId) return
+        enqueueDailyContext(dayKey, zoneId)
     }
 
     fun confirmRegeneration(scope: DailyContextScope) {

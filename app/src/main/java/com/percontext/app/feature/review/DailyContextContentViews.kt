@@ -72,7 +72,8 @@ internal fun DailyContextFailureCode.confirmationMessage(): String? = when (this
 internal fun DailyContextPreview(
     context: DailyContext,
     onOpen: () -> Unit,
-    onRefresh: () -> Unit,
+    onRefresh: (() -> Unit)?,
+    nextStep: String?,
 ) {
     val content = requireNotNull(context.content)
     val refreshing = context.status == DailyContextStatus.QUEUED ||
@@ -131,6 +132,10 @@ internal fun DailyContextPreview(
             DailyContextSectionPreview(content)
         }
         Spacer(Modifier.height(12.dp))
+        if (onRefresh == null) {
+            Text("没有可用于刷新的转写，原回顾仍可查看和导出", color = MutedColor)
+            return@Column
+        }
         OutlinedButton(
             onClick = onRefresh,
             enabled = !refreshing,
@@ -139,6 +144,7 @@ internal fun DailyContextPreview(
             Text(
                 when {
                     refreshing -> "刷新中…"
+                    nextStep != null -> nextStep
                     context.failureCode?.requiresConfirmation == true -> "重新确认发送范围"
                     context.status == DailyContextStatus.FAILED -> "重试刷新"
                     else -> "刷新回顾"

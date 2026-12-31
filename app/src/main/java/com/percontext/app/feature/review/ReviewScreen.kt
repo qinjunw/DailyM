@@ -62,7 +62,8 @@ import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.dailycontext.revision
-import com.percontext.app.domain.model.RecordingSummary
+import com.percontext.app.domain.model.TranscriptStatus
+import com.percontext.app.feature.record.RecordViewModel
 import com.percontext.app.ui.component.CalendarDayLayout
 import com.percontext.app.ui.component.DailyPageScaffold
 import com.percontext.app.ui.component.DailyPanelMetrics
@@ -78,8 +79,22 @@ import kotlinx.coroutines.launch
 @Composable
 fun ReviewRoute(
     viewModel: ReviewViewModel,
+    recordViewModel: RecordViewModel,
     onOpenSettings: () -> Unit,
+    onOpenRecorder: () -> Unit,
 ) {
+    val recordingActions = remember(recordViewModel) {
+        DayRecordingActions(
+            playback = recordViewModel.playback,
+            messages = recordViewModel.messages,
+            toggle = recordViewModel::toggleDayPlayback,
+            stop = recordViewModel::stopPlayback,
+            seek = recordViewModel::seekPlayback,
+            transcribe = recordViewModel::requestTranscription,
+            cancel = recordViewModel::cancelTranscription,
+            transcript = recordViewModel::transcriptText,
+        )
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val regenerationConfirmation by
         viewModel.regenerationConfirmation.collectAsStateWithLifecycle()
@@ -108,7 +123,9 @@ fun ReviewRoute(
         onPreviousMonth = viewModel::previousMonth,
         onNextMonth = viewModel::nextMonth,
         onSelectDay = viewModel::selectDay,
-        onRequestDailyContext = viewModel::requestDailyContext,
+        onRequestDailyContext = { viewModel.requestDailyContext(state.selectedDayKey, state.zoneId) },
+        recordingActions = recordingActions,
+        onOpenRecorder = onOpenRecorder,
         onOpenSettings = onOpenSettings,
         regenerationConfirmation = regenerationConfirmation,
         onConfirmRegeneration = viewModel::confirmRegeneration,
@@ -146,7 +163,7 @@ fun ReviewRoute(
 }
 
 @Composable
-fun ReviewScreen(
+internal fun ReviewScreen(
     state: ReviewUiState,
     snackbarHostState: SnackbarHostState,
     onPreviousMonth: () -> Unit,
@@ -154,6 +171,8 @@ fun ReviewScreen(
     onSelectDay: (String) -> Unit,
     onRequestDailyContext: () -> Unit,
     onOpenSettings: () -> Unit,
+    recordingActions: DayRecordingActions = DayRecordingActions(),
+    onOpenRecorder: () -> Unit = {},
     regenerationConfirmation: ConfirmationRequired? = null,
     onConfirmRegeneration: (DailyContextScope) -> Unit = {},
     onDismissRegenerationConfirmation: () -> Unit = {},
@@ -186,10 +205,9 @@ fun ReviewScreen(
             ) {
                 item(key = "selected_day_details") {
                     SelectedDaySection(
-                        dayKey = state.selectedDayKey,
-                        recordings = state.selectedRecordings,
-                        transcriptCount = state.selectedTranscriptCount,
-                        context = state.selectedContext,
+                        state = state,
+                        onOpenSettings = onOpenSettings,
+                        onOpenRecorder = onOpenRecorder,
                         onOpenRecordings = { recordingsOpen = true },
                         onOpenContext = { contextOpen = true },
                         onRequestDailyContext = onRequestDailyContext,
@@ -204,6 +222,7 @@ fun ReviewScreen(
             dayKey = state.selectedDayKey,
             recordings = state.selectedRecordings,
             zoneId = state.zoneId,
+            actions = recordingActions,
             onDismiss = { recordingsOpen = false },
         )
     }
@@ -387,23 +406,46 @@ private fun CalendarLegend(color: Color, label: String) {
 
 @Composable
 private fun SelectedDaySection(
-    dayKey: String,
-    recordings: List<RecordingSummary>,
-    transcriptCount: Int,
-    context: DailyContext?,
+    state: ReviewUiState,
+    onOpenSettings: () -> Unit,
+    onOpenRecorder: () -> Unit,
     onOpenRecordings: () -> Unit,
     onOpenContext: () -> Unit,
     onRequestDailyContext: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = "回顾",
-            color = MutedColor,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.testTag("review_section_label"),
-        )
-        Spacer(Modifier.height(4.dp))
+    val context = state.selectedContext
+    val count = state.selectedRecordings.size
+    val available = state.selectedTranscriptCount
+    val today = state.selectedDayKey == state.todayDayKey
+    val anyRunning = state.selectedRecordings.any {
+        it.transcriptStatus == TranscriptStatus.QUEUED || it.transcriptStatus == TranscriptStatus.PROCESSING
+    }
+    val (nextStep, onAction) = when {
+        available > 0 && state.providerName == null -> "设置模型服务" to onOpenSettings
+        available > 0 -> null to onRequestDailyContext
+        anyRunning -> "查看转写进度" to onOpenRecordings
+        count > 0 -> "选择录音转写" to onOpenRecordings
+        today -> "去记录" to onOpenRecorder
+        else -> "这一天没有录音" to null
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                text = "回顾",
+                color = MutedColor,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.testTag("review_section_label"),
+            )
+            if (available > 0) {
+                Text(
+                    text = state.providerName?.let { "模型服务 · $it" } ?: "未设置模型服务",
+                    color = MutedColor,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -415,7 +457,7 @@ private fun SelectedDaySection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = dayKey.toChineseDate(),
+                    text = state.selectedDayKey.toChineseDate(),
                     modifier = Modifier.testTag("selected_day_date"),
                     color = InkColor,
                     style = MaterialTheme.typography.titleLarge,
@@ -423,7 +465,12 @@ private fun SelectedDaySection(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${recordings.size} 段录音",
+                    text = when {
+                        available > 0 && state.providerName != null -> "$count 段录音 · 生成时发送 $available 条转写"
+                        available > 0 -> "$count 段录音 · $available 条转写可用"
+                        count > 0 -> "$count 段录音 · 暂无可用转写"
+                        else -> "0 段录音"
+                    },
                     color = MutedColor,
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -434,9 +481,9 @@ private fun SelectedDaySection(
                 fontSize = 28.sp,
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(4.dp))
         HorizontalDivider(color = HairlineColor)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(6.dp))
 
         Box(
             modifier = Modifier
@@ -447,14 +494,16 @@ private fun SelectedDaySection(
                 context?.content != null -> DailyContextPreview(
                     context = context,
                     onOpen = onOpenContext,
-                    onRefresh = onRequestDailyContext,
+                    onRefresh = onAction,
+                    nextStep = nextStep,
                 )
                 context?.status == DailyContextStatus.QUEUED ||
                     context?.status == DailyContextStatus.PROCESSING -> GeneratingContent(context)
+                onAction == null -> Text("这一天没有录音", color = MutedColor)
                 else -> GenerateContent(
                     context = context,
-                    hasTranscripts = transcriptCount > 0,
-                    onGenerate = onRequestDailyContext,
+                    nextStep = nextStep,
+                    onAction = onAction,
                 )
             }
         }
@@ -478,8 +527,8 @@ private fun GeneratingContent(context: DailyContext) {
 @Composable
 private fun GenerateContent(
     context: DailyContext?,
-    hasTranscripts: Boolean,
-    onGenerate: () -> Unit,
+    nextStep: String?,
+    onAction: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         val failed = context?.status == DailyContextStatus.FAILED
@@ -491,10 +540,10 @@ private fun GenerateContent(
             )
             Spacer(Modifier.height(12.dp))
         }
-        Button(onClick = onGenerate, enabled = hasTranscripts, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onAction, modifier = Modifier.fillMaxWidth()) {
             Text(
                 when {
-                    !hasTranscripts && failed -> "暂无可用转写"
+                    nextStep != null -> nextStep
                     context?.failureCode?.requiresConfirmation == true -> "重新确认发送范围"
                     failed -> "重新生成"
                     else -> "生成回顾"

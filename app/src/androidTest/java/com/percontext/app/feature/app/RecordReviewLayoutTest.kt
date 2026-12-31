@@ -104,6 +104,7 @@ class RecordReviewLayoutTest {
     @Test
     fun shortScreenShowsTheFullStopButtonAndKeepsCalendarNavigationReachable() {
         showApp(width = 360, height = 672, fontScale = 1f, withContext = false)
+        assertFullyVisible("recording_card_layout_1")
         assertFirstScreenControls("short")
         val original = anchors()
         selectTab("回顾")
@@ -147,10 +148,55 @@ class RecordReviewLayoutTest {
     @Test
     fun cancellingATranscriptionReachesTheSessionForThatRecording() {
         showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
-        composeRule.runOnIdle { fixture.queueFirstRecording() }
+        composeRule.runOnIdle { fixture.setFirstStatus(TranscriptStatus.QUEUED) }
         composeRule.onNodeWithText("等待转写").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("取消转写").performClick()
         composeRule.runOnIdle { assertEquals(listOf("layout_1"), fixture.cancelRequests) }
+    }
+
+    @Test
+    fun reviewActionsUseTheSamePlayerAndQueueAndKeepTheDayAfterSetup() {
+        showApp(width = 360, height = 672, fontScale = 1f, withContext = false, today = 27)
+        composeRule.runOnIdle {
+            fixture.setFirstStatus(TranscriptStatus.NOT_REQUESTED)
+            fixture.providerSettings.value = LlmSettings()
+        }
+        selectTab("回顾")
+        composeRule.onNodeWithTag("review_day_2026-08-31").performScrollTo().performClick()
+        composeRule.onNodeWithText("设置模型服务").performScrollTo().performClick()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("模型服务"))
+        composeRule.runOnIdle { fixture.providerSettings.value = LlmSettings(hasApiKey = true) }
+        androidx.test.espresso.Espresso.pressBack()
+        composeRule.onNodeWithTag("selected_day_date", useUnmergedTree = true).assertTextEquals("2026 年 8 月 31 日")
+        composeRule.onNodeWithText("12 段录音 · 生成时发送 11 条转写").performScrollTo().assertIsDisplayed()
+        evidence("short-review", anchors())
+        composeRule.onNodeWithTag("selected_day_recordings").performClick()
+        composeRule.onNodeWithTag("day_play_layout_1").performClick()
+        composeRule.onNodeWithContentDescription("暂停").assertIsDisplayed()
+        composeRule.onNodeWithTag("day_transcript_layout_1").performClick()
+        composeRule.onNodeWithText("等待转写").assertIsDisplayed()
+        composeRule.onNodeWithText("取消转写").performClick()
+        composeRule.onNodeWithContentDescription("关闭当天录音").performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("layout_1"), fixture.playRequests)
+            assertEquals(listOf("layout_1"), fixture.transcriptionRequests)
+            assertEquals(listOf("layout_1"), fixture.cancelRequests)
+            assertEquals(PlaybackState(), fixture.state.value)
+            assertTrue(fixture.reviewRequests.isEmpty())
+        }
+    }
+
+    @Test
+    fun scrollingLoadsTheOldestRecordAcrossThreeWindows() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        composeRule.runOnIdle { fixture.extendHistory(63) }
+        composeRule.onNodeWithText("63 条").assertIsDisplayed()
+        listOf(30, 60, 63).forEach { index ->
+            val item = "recording_card_layout_$index"
+            composeRule.onNodeWithTag("recent_records_list").performScrollToNode(hasTestTag(item))
+            composeRule.onNodeWithTag(item).performScrollTo().assertIsDisplayed()
+        }
+        composeRule.runOnIdle { assertEquals(listOf(30, 60, 90), fixture.windows) }
     }
 
     @Test
@@ -570,7 +616,17 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
         status = DailyContextStatus.SUCCEEDED, inputFingerprint = "synthetic", sourceCount = 12,
         generatedAtMillis = epoch, updatedAtMillis = epoch,
     )) else emptyList())
-    override fun recentRecordings(limit: Int) = records.map { RecordingWindow(it.take(limit), it.size) }
+    val windows = mutableListOf<Int>()
+    override fun recentRecordings(limit: Int) = records.map {
+        RecordingWindow(it.take(limit), it.size)
+    }.also { windows += limit }
+
+    fun extendHistory(count: Int) {
+        val sample = records.value.first()
+        records.value = List(count) { index ->
+            sample.copy(id = "layout_${index + 1}", createdAtMillis = epoch - index * 60_000L)
+        }
+    }
     override suspend fun findRecording(recordId: String) = records.value.find { it.id == recordId }
     override suspend fun audioSize(record: VoiceRecord) = 1024L
     override suspend fun transcriptText(recordId: String) = "合成转写内容 $recordId"
@@ -586,29 +642,38 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
             )
         }
     override val providerPresets = LlmProviderPresets.all
-    override val providerSettings = MutableStateFlow(LlmSettings())
+    override val providerSettings = MutableStateFlow(LlmSettings(hasApiKey = true))
     override val settings = MutableStateFlow(AppearanceSettings())
     val reviewRequests = mutableListOf<String>()
     val cancelRequests = mutableListOf<String>()
+    val transcriptionRequests = mutableListOf<String>()
+    val playRequests = mutableListOf<String>()
     var stopRequests = 0
     var startRequests = 0
-    fun queueFirstRecording() {
+    fun setFirstStatus(status: TranscriptStatus) {
         records.value = records.value.mapIndexed { index, record ->
-            if (index == 0) record.copy(transcriptStatus = TranscriptStatus.QUEUED) else record
+            if (index == 0) record.copy(transcriptStatus = status) else record
         }
     }
     override fun startRecording() { startRequests++ }
     override fun stopRecording() { stopRequests++ }
     override suspend fun isTranscriptionAvailable() = true
-    override suspend fun requestTranscription(recordId: String) = true
+    override suspend fun requestTranscription(recordId: String): Boolean {
+        transcriptionRequests += recordId
+        setFirstStatus(TranscriptStatus.QUEUED)
+        return true
+    }
     override suspend fun cancelTranscription(recordId: String): Boolean {
         cancelRequests += recordId
         return true
     }
     override suspend fun deleteRecording(recordId: String) = RecordingDeletion.NOT_FOUND
-    override fun toggle(record: VoiceRecord) = Unit
+    override fun toggle(record: VoiceRecord) {
+        playRequests += record.id
+        state.value = PlaybackState(recordId = record.id, isPlaying = true)
+    }
     override fun seekTo(recordId: String, fraction: Float) = Unit
-    override fun stop(recordId: String) = Unit
+    override fun stop(recordId: String) { state.value = PlaybackState() }
     override fun release() = Unit
     override suspend fun previousDailyContext(dayKey: String) = null
     override suspend fun requestDailyContext(
