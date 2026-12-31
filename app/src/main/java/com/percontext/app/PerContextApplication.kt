@@ -17,21 +17,22 @@ import com.percontext.app.data.repository.RoomTranscriptRepository
 import com.percontext.app.data.repository.RoomVoiceRecordRepository
 import com.percontext.app.data.settings.createAppearanceSettingsRepository
 import com.percontext.app.data.settings.createLlmSettingsRepository
-import com.percontext.app.domain.dailycontext.DailyContextScope
-import com.percontext.app.domain.dailycontext.GenerateDailyContextUseCase
-import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
 import com.percontext.app.domain.asr.RequestTranscriptionUseCase
 import com.percontext.app.domain.asr.TranscribeRecordUseCase
 import com.percontext.app.domain.asr.TranscriptionRequest
+import com.percontext.app.domain.dailycontext.DailyContextScope
+import com.percontext.app.domain.dailycontext.GenerateDailyContextUseCase
+import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
+import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.DeleteRecordingUseCase
+import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.recording.RecordingFeatureGateway
-import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.repository.TranscriptRepository
 import com.percontext.app.feature.review.ReviewFeatureGateway
 import com.percontext.app.feature.settings.ProviderSettingsGateway
-import com.percontext.app.service.dailycontext.WorkManagerDailyContextScheduler
 import com.percontext.app.service.asr.WorkManagerTranscriptionScheduler
+import com.percontext.app.service.dailycontext.WorkManagerDailyContextScheduler
 import com.percontext.app.service.recording.CompletedRecordingWriter
 import com.percontext.app.service.recording.RecordingServiceController
 import com.percontext.app.service.recording.RecordingSessionStore
@@ -142,7 +143,7 @@ class AppContainer(
     override suspend fun cancelTranscription(recordId: String): Boolean =
         requestTranscriptionUseCase.cancel(recordId)
 
-    override suspend fun deleteRecording(recordId: String): Boolean =
+    override suspend fun deleteRecording(recordId: String): RecordingDeletion =
         deleteRecordingUseCase(recordId)
 
     override suspend fun requestDailyContext(

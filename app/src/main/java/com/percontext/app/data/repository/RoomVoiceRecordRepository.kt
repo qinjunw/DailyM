@@ -8,6 +8,7 @@ import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
+import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.repository.VoiceRecordRepository
 import java.time.Instant
 import java.time.ZoneId
@@ -72,11 +73,17 @@ class RoomVoiceRecordRepository(
     override suspend fun findById(id: String): VoiceRecord? =
         recordDao.findById(id)?.toDomain()
 
-    override suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
-        val record = recordDao.findById(id) ?: return@withContext false
-        if (recordDao.deleteById(id) != 1) return@withContext false
-        runCatching { audioFileStore.deleteOwnedFile(record.audioLocation) }
-        true
+    override suspend fun delete(id: String): RecordingDeletion = withContext(Dispatchers.IO) {
+        val record = recordDao.findById(id) ?: return@withContext RecordingDeletion.NOT_FOUND
+        if (recordDao.deleteById(id) != 1) return@withContext RecordingDeletion.NOT_FOUND
+        val removed = try {
+            audioFileStore.deleteOwnedFile(record.audioLocation)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (removed) RecordingDeletion.DELETED else RecordingDeletion.AUDIO_UNCONFIRMED
     }
 }
 

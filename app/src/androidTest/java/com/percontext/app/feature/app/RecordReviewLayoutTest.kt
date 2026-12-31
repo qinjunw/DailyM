@@ -58,8 +58,9 @@ import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
-import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.PendingSave
+import com.percontext.app.domain.recording.RecordingDeletion
+import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import com.percontext.app.feature.record.RecordViewModel
 import com.percontext.app.feature.review.ReviewFeatureGateway
@@ -541,7 +542,7 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
     override fun isTranscriptionAvailable() = true
     override suspend fun requestTranscription(recordId: String) = true
     override suspend fun cancelTranscription(recordId: String) = true
-    override suspend fun deleteRecording(recordId: String) = false
+    override suspend fun deleteRecording(recordId: String) = RecordingDeletion.NOT_FOUND
     override fun toggle(record: VoiceRecord) = Unit
     override fun seekTo(recordId: String, fraction: Float) = Unit
     override fun stop(recordId: String) = Unit

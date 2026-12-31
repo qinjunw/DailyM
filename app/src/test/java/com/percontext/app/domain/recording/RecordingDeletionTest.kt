@@ -20,7 +20,7 @@ class RecordingDeletionTest {
             transcriptionCanceller = TranscriptionCanceller { events += "cancel:$it" },
         )
 
-        assertTrue(delete("record_1"))
+        assertEquals(RecordingDeletion.DELETED, delete("record_1"))
         assertEquals(listOf("cancel:record_1", "delete:record_1"), events)
     }
 
@@ -60,9 +60,9 @@ private class DeletionVoiceRecordRepository(
     override suspend fun findById(id: String): VoiceRecord? =
         if (id in ids) deletionRecord(id) else null
 
-    override suspend fun delete(id: String): Boolean {
+    override suspend fun delete(id: String): RecordingDeletion {
         events += "delete:$id"
-        return ids.remove(id)
+        return if (ids.remove(id)) RecordingDeletion.DELETED else RecordingDeletion.NOT_FOUND
     }
 }
 

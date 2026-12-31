@@ -7,6 +7,7 @@ import com.percontext.app.core.media.PlaybackState
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.PendingSave
+import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CancellationException
@@ -147,11 +148,18 @@ class RecordViewModel(
     fun delete(record: VoiceRecord) {
         playbackController.stop(record.id)
         viewModelScope.launch {
-            runCatching { gateway.deleteRecording(record.id) }
-                .onSuccess { deleted ->
-                    if (!deleted) mutableMessages.emit("未能删除这段录音")
+            try {
+                when (gateway.deleteRecording(record.id)) {
+                    RecordingDeletion.DELETED -> Unit
+                    RecordingDeletion.NOT_FOUND -> mutableMessages.emit("找不到这段录音")
+                    RecordingDeletion.AUDIO_UNCONFIRMED ->
+                        mutableMessages.emit("已移除本地记录，音频文件可能仍在下载目录中")
                 }
-                .onFailure { mutableMessages.emit("未能删除这段录音") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableMessages.emit("未能删除这段录音")
+            }
         }
     }
 

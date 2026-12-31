@@ -8,6 +8,7 @@ import com.percontext.app.data.file.AudioFileStore
 import com.percontext.app.data.file.FileAudioFileStore
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
+import com.percontext.app.domain.recording.RecordingDeletion
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,7 +65,7 @@ class RoomVoiceRecordRepositoryTest {
 
         val deleted = repository.delete("record_1")
 
-        assertTrue(deleted)
+        assertEquals(RecordingDeletion.DELETED, deleted)
         assertFalse(audio.exists())
         assertNull(dao.findById("record_1"))
     }
@@ -78,9 +79,22 @@ class RoomVoiceRecordRepositoryTest {
 
         val deleted = repository.delete("record_1")
 
-        assertTrue(deleted)
+        assertEquals(RecordingDeletion.AUDIO_UNCONFIRMED, deleted)
         assertTrue(outside.exists())
         assertNull(dao.findById("record_1"))
+    }
+
+    @Test
+    fun `media store exception after deleting the row is reported as partial deletion`() = runTest {
+        val dao = FakeRecordDao(entity("audio"))
+        val files = object : AudioFileStore by FileAudioFileStore(temporaryFolder.newFolder()) {
+            override fun deleteOwnedFile(audioLocation: String): Boolean = error("unavailable")
+        }
+        val repository = RoomVoiceRecordRepository(dao, files)
+
+        assertEquals(RecordingDeletion.AUDIO_UNCONFIRMED, repository.delete("record_1"))
+        assertNull(dao.findById("record_1"))
+        assertEquals(RecordingDeletion.NOT_FOUND, repository.delete("record_1"))
     }
 
     @Test

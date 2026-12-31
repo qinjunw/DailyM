@@ -7,6 +7,7 @@ import com.percontext.app.data.file.PendingRecordingSaves
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.PendingSave
+import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.repository.VoiceRecordRepository
 import java.io.File
 import java.io.FileDescriptor
@@ -296,5 +297,5 @@ private class WriterVoiceRecordRepository(
 
     override suspend fun findById(id: String): VoiceRecord? = added.firstOrNull { it.id == id }
 
-    override suspend fun delete(id: String): Boolean = false
+    override suspend fun delete(id: String) = RecordingDeletion.NOT_FOUND
 }

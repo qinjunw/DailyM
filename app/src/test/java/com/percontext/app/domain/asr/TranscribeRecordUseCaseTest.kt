@@ -3,6 +3,7 @@ package com.percontext.app.domain.asr
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
+import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.recording.RecordingSession
 import com.percontext.app.domain.repository.TranscriptRepository
 import com.percontext.app.domain.repository.VoiceRecordRepository
@@ -215,7 +216,7 @@ private class FakeVoiceRecordRepository(
 
     override suspend fun findById(id: String): VoiceRecord? = record?.takeIf { it.id == id }
 
-    override suspend fun delete(id: String): Boolean = false
+    override suspend fun delete(id: String) = RecordingDeletion.NOT_FOUND
 }
 
 private class FakeTranscriptRepository : TranscriptRepository {

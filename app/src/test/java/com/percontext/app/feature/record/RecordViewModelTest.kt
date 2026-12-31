@@ -6,6 +6,7 @@ import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.PendingSave
+import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,19 @@ class RecordViewModelTest {
         viewModel.loadMore()
         assertEquals(gateway.records, viewModel.uiState.value.records)
         assertEquals(listOf(30, 60, 90), gateway.requestedLimits)
+    }
+
+    @Test
+    fun `partial deletion explains that audio may remain in downloads`() = runTest {
+        val gateway = FakeRecordingFeatureGateway().apply {
+            deletion = RecordingDeletion.AUDIO_UNCONFIRMED
+        }
+        val viewModel = RecordViewModel(gateway, FakePlaybackController())
+        val message = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.messages.first()
+        }
+        viewModel.delete(record())
+        assertEquals("已移除本地记录，音频文件可能仍在下载目录中", message.await())
     }
 
     @Test
@@ -142,6 +156,7 @@ private class FakeRecordingFeatureGateway(
         MutableStateFlow(RecordingSession.Idle)
     val inputLevel = MutableStateFlow(0f)
     override val recordingInputLevel: StateFlow<Float> = inputLevel
+    var deletion = RecordingDeletion.DELETED
     var startCount = 0
     val transcriptionRequests = mutableListOf<String>()
 
@@ -165,9 +180,9 @@ private class FakeRecordingFeatureGateway(
 
     override suspend fun cancelTranscription(recordId: String): Boolean = true
 
-    override suspend fun deleteRecording(recordId: String): Boolean {
+    override suspend fun deleteRecording(recordId: String): RecordingDeletion {
         events += "delete:$recordId"
-        return true
+        return deletion
     }
 }
 
