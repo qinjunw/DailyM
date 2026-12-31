@@ -72,8 +72,8 @@ class SenseVoiceAsrProvider internal constructor(
     }
 
     private suspend fun recognize(
-        session: SenseVoiceRecognizerSession,
         audioLocation: String,
+        acquireSession: suspend () -> SenseVoiceRecognizerSession,
     ): TranscriptResult {
         val transcriptionContext = currentCoroutineContext()
         val transcriptChunks = mutableListOf<TranscriptResult>()
@@ -82,7 +82,7 @@ class SenseVoiceAsrProvider internal constructor(
             if (window.samples.none { abs(it) > SILENCE_PEAK }) return@PcmWindowChunker
             val offsetMillis = window.startSampleIndex * 1_000L /
                 PcmDecodeResult.TARGET_SAMPLE_RATE
-            val result = session.transcribeWindow(window.samples)
+            val result = acquireSession().transcribeWindow(window.samples)
             transcriptionContext.ensureActive()
             transcriptChunks += result.offsetBy(offsetMillis)
         }

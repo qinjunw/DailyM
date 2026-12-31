@@ -1,17 +1,18 @@
 package com.percontext.app.core.media
 
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PcmWindowChunkerTest {
     @Test
-    fun `arbitrary input chunks produce fixed windows and one tail`() {
+    fun `arbitrary input chunks produce fixed windows and one tail`() = runTest {
         val windows = mutableListOf<PcmWindow>()
         val chunker = PcmWindowChunker(
             windowSampleCount = 4,
-            onWindow = windows::add,
+            onWindow = { windows += it },
         )
 
         chunker.accept(floatArrayOf(0f, 1f, 2f))
@@ -25,11 +26,11 @@ class PcmWindowChunkerTest {
     }
 
     @Test
-    fun `exact window does not create an empty tail`() {
+    fun `exact window does not create an empty tail`() = runTest {
         val windows = mutableListOf<PcmWindow>()
         val chunker = PcmWindowChunker(
             windowSampleCount = 2,
-            onWindow = windows::add,
+            onWindow = { windows += it },
         )
 
         chunker.accept(floatArrayOf(1f, 2f))
@@ -40,15 +41,14 @@ class PcmWindowChunkerTest {
     }
 
     @Test
-    fun `finished chunker rejects more input`() {
+    fun `finished chunker rejects more input`() = runTest {
         val chunker = PcmWindowChunker(
             windowSampleCount = 2,
             onWindow = {},
         )
         chunker.finish()
 
-        assertThrows(IllegalStateException::class.java) {
-            chunker.accept(floatArrayOf(1f))
-        }
+        val result = runCatching { chunker.accept(floatArrayOf(1f)) }
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
     }
 }

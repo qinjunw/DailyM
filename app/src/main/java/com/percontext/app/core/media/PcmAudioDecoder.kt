@@ -3,7 +3,7 @@ package com.percontext.app.core.media
 interface PcmAudioDecoder {
     suspend fun decodeMono16Khz(
         audioLocation: String,
-        onSamples: (FloatArray) -> Unit,
+        onSamples: suspend (FloatArray) -> Unit,
     ): PcmDecodeResult
 }
 

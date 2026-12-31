@@ -7,7 +7,7 @@ internal data class PcmWindow(
 
 internal class PcmWindowChunker(
     private val windowSampleCount: Int,
-    private val onWindow: (PcmWindow) -> Unit,
+    private val onWindow: suspend (PcmWindow) -> Unit,
 ) {
     private var buffer: FloatArray
     private var bufferedSampleCount = 0
@@ -19,7 +19,7 @@ internal class PcmWindowChunker(
         buffer = FloatArray(windowSampleCount)
     }
 
-    fun accept(samples: FloatArray) {
+    suspend fun accept(samples: FloatArray) {
         check(!finished) { "Cannot accept PCM after finishing" }
         var sourceOffset = 0
         while (sourceOffset < samples.size) {
@@ -39,7 +39,7 @@ internal class PcmWindowChunker(
         }
     }
 
-    fun finish() {
+    suspend fun finish() {
         check(!finished) { "PCM windowing has already finished" }
         finished = true
         if (bufferedSampleCount > 0) {
@@ -48,14 +48,14 @@ internal class PcmWindowChunker(
         }
     }
 
-    private fun emitFullWindow() {
+    private suspend fun emitFullWindow() {
         val completedWindow = buffer
         buffer = FloatArray(windowSampleCount)
         bufferedSampleCount = 0
         emit(completedWindow)
     }
 
-    private fun emit(samples: FloatArray) {
+    private suspend fun emit(samples: FloatArray) {
         onWindow(
             PcmWindow(
                 startSampleIndex = emittedSampleCount,

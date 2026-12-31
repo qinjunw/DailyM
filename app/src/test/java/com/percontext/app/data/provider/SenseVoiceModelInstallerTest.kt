@@ -39,7 +39,10 @@ class SenseVoiceModelInstallerTest {
                 opened += store.requireReady().model.readText()
                 AutoCloseable {}
             },
-        ) { _, _ -> TranscriptResult("好", "zh", emptyList(), "test", "model") }
+        ) { _, acquire ->
+            acquire()
+            TranscriptResult("好", "zh", emptyList(), "test", "model")
+        }
 
         provider.transcribe("first")
         advanceTimeBy(10_001L)

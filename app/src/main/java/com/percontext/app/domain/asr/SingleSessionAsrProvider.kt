@@ -16,7 +16,7 @@ internal class SingleSessionAsrProvider<S : AutoCloseable>(
     private val recordingSession: StateFlow<RecordingSession>,
     private val openSession: () -> S,
     private val idleScope: CoroutineScope,
-    private val recognize: suspend (S, String) -> TranscriptResult,
+    private val recognize: suspend (String, suspend () -> S) -> TranscriptResult,
 ) : AsrProvider {
     private val sessionMutex = Mutex()
     private var idleRelease: Job? = null
@@ -28,11 +28,17 @@ internal class SingleSessionAsrProvider<S : AutoCloseable>(
     ): TranscriptResult = sessionMutex.withLock {
         cancelIdleRelease()
         try {
-            val active = acquireSession()
-            onReady()
+            awaitRecordingIdle()
+            var active: S? = null
+            val result = recognize(audioLocation) {
+                active ?: acquireSession().also {
+                    onReady()
+                    currentCoroutineContext().ensureActive()
+                    active = it
+                }
+            }
             currentCoroutineContext().ensureActive()
-            val result = recognize(active, audioLocation)
-            currentCoroutineContext().ensureActive()
+            check(active != null) { "Recognition returned a result without starting a session" }
             scheduleIdleRelease()
             result
         } catch (failure: Throwable) {
@@ -68,13 +74,17 @@ internal class SingleSessionAsrProvider<S : AutoCloseable>(
         idleRelease = null
     }
 
+    private suspend fun awaitRecordingIdle() {
+        if (!recordingSession.value.allowsAsrStart()) {
+            closeSession()
+            recordingSession.first(RecordingSession::allowsAsrStart)
+        }
+        currentCoroutineContext().ensureActive()
+    }
+
     private suspend fun acquireSession(): S {
         while (true) {
-            if (!recordingSession.value.allowsAsrStart()) {
-                closeSession()
-                recordingSession.first(RecordingSession::allowsAsrStart)
-            }
-            currentCoroutineContext().ensureActive()
+            awaitRecordingIdle()
             val active = session ?: openSession().also { session = it }
             currentCoroutineContext().ensureActive()
             if (recordingSession.value.allowsAsrStart()) return active

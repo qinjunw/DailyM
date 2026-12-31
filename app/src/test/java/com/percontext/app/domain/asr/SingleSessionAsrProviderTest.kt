@@ -36,7 +36,8 @@ class SingleSessionAsrProviderTest {
                 opens++
                 AutoCloseable { closes++ }
             },
-        ) { _, location ->
+        ) { location, acquire ->
+            acquire()
             if (location == "long") release.await()
             transcriptResult()
         }
@@ -71,7 +72,10 @@ class SingleSessionAsrProviderTest {
                 opens++
                 AutoCloseable { closes++ }
             },
-        ) { _, _ -> transcriptResult() }
+        ) { _, acquire ->
+            acquire()
+            transcriptResult()
+        }
 
         provider.transcribe("before")
         runCurrent()
@@ -98,7 +102,8 @@ class SingleSessionAsrProviderTest {
             idleScope = backgroundScope,
             recordingSession = MutableStateFlow(RecordingSession.Idle),
             openSession = { AutoCloseable { closes++ } },
-        ) { _, _ ->
+        ) { _, acquire ->
+            acquire()
             release.await()
             transcriptResult()
         }
@@ -126,7 +131,8 @@ class SingleSessionAsrProviderTest {
                 events += "open"
                 AutoCloseable { events += "close" }
             },
-        ) { _, location ->
+        ) { location, acquire ->
+            acquire()
             if (location == "first") awaitCancellation()
             transcriptResult()
         }
@@ -156,7 +162,8 @@ class SingleSessionAsrProviderTest {
                 opens++
                 AutoCloseable { closes++ }
             },
-        ) { _, location ->
+        ) { location, acquire ->
+            acquire()
             release.await()
             if (location == "bad") error("decode failed")
             transcriptResult()
@@ -188,7 +195,10 @@ class SingleSessionAsrProviderTest {
                 if (++opens == 1) recording.value = RecordingSession.Starting
                 AutoCloseable { closes++ }
             },
-        ) { _, _ -> transcriptResult() }
+        ) { _, acquire ->
+            acquire()
+            transcriptResult()
+        }
 
         val request = async { provider.transcribe("audio") { processing = true } }
         runCurrent()
@@ -315,7 +325,10 @@ class SingleSessionAsrProviderTest {
         idleScope = backgroundScope,
         recordingSession = recordingSession,
         openSession = { AutoCloseable {} },
-        recognize = { _, _ -> delegate() },
+        recognize = { _, acquire ->
+            acquire()
+            delegate()
+        },
     )
 }
 

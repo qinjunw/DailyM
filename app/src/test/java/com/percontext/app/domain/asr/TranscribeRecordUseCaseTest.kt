@@ -77,7 +77,10 @@ class TranscribeRecordUseCaseTest {
         val useCase = TranscribeRecordUseCase(
             FakeVoiceRecordRepository(previous),
             transcripts,
-            SingleSessionAsrProvider(recording, { AutoCloseable {} }, backgroundScope) { _, _ -> transcriptResult() },
+            SingleSessionAsrProvider(recording, { AutoCloseable {} }, backgroundScope) { _, acquire ->
+                acquire()
+                transcriptResult()
+            },
         )
 
         val request = launch { useCase(TranscriptionRequest("record_1", "job")) }
@@ -95,7 +98,10 @@ class TranscribeRecordUseCaseTest {
         val useCase = TranscribeRecordUseCase(
             FakeVoiceRecordRepository(record(temporaryFolder.newFile("queued.m4a"))),
             transcripts,
-            SingleSessionAsrProvider(recording, { AutoCloseable {} }, backgroundScope) { _, _ -> transcriptResult() },
+            SingleSessionAsrProvider(recording, { AutoCloseable {} }, backgroundScope) { _, acquire ->
+                acquire()
+                transcriptResult()
+            },
         )
 
         val request = launch { useCase(TranscriptionRequest("record_1", "job")) }
