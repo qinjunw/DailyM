@@ -2,7 +2,6 @@ package com.percontext.app.service.dailycontext
 
 import android.content.Context
 import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -30,14 +29,6 @@ class WorkManagerDailyContextScheduler(
             )
             .setInputData(request.scope.toWorkData())
             .build()
-        workManager.enqueueUniqueWork(
-            dailyContextWorkName(request.scope.dayKey),
-            DAILY_CONTEXT_WORK_POLICY,
-            work,
-        ).await()
+        workManager.enqueue(work).await()
     }
 }
-
-internal fun dailyContextWorkName(dayKey: String) = "daily_context_$dayKey"
-
-internal val DAILY_CONTEXT_WORK_POLICY = ExistingWorkPolicy.REPLACE

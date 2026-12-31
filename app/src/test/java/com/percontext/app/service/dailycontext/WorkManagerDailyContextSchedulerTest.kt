@@ -1,9 +1,9 @@
 package com.percontext.app.service.dailycontext
 
 import androidx.work.Data
-import androidx.work.ExistingWorkPolicy
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WorkManagerDailyContextSchedulerTest {
@@ -39,8 +39,11 @@ class WorkManagerDailyContextSchedulerTest {
     }
 
     @Test
-    fun `a new same-day request replaces work still reporting its result`() {
-        assertEquals(ExistingWorkPolicy.REPLACE, DAILY_CONTEXT_WORK_POLICY)
-        assertEquals("daily_context_2026-08-27", dailyContextWorkName("2026-08-27"))
+    fun `a worker needs both a date and a time zone before reading sources`() {
+        val missingDay = Data.Builder().putString("zone_id", "UTC").build()
+        val blankZone = Data.Builder().putString("day_key", "2026-08-27").putString("zone_id", " ").build()
+
+        assertNull(missingDay.dailyContextScope())
+        assertNull(blankZone.dailyContextScope())
     }
 }
