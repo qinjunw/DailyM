@@ -6,10 +6,12 @@ import com.percontext.app.data.db.RecordListRow
 import com.percontext.app.data.db.RecordSummaryRow
 import com.percontext.app.data.file.AudioFileStore
 import com.percontext.app.data.file.FileAudioFileStore
+import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.recording.RecordingDeletion
 import java.io.File
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -149,7 +151,8 @@ class RoomVoiceRecordRepositoryTest {
         val repository = RoomVoiceRecordRepository(dao, store)
 
         val recent = repository.observeRecent(30).first()
-        val january = repository.recordingsByDay(0L, 31 * dayMillis, "UTC").first()
+        val range = LocalDateRange(LocalDate.of(1970, 1, 1), LocalDate.of(1970, 2, 1), "UTC")
+        val january = repository.recordingsByDay(range).first()
         assertEquals(3_650, recent.totalCount)
         assertEquals(30, recent.records.size)
         assertEquals(31, january.size)

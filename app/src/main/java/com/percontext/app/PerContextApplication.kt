@@ -24,6 +24,7 @@ import com.percontext.app.domain.asr.TranscriptionRequest
 import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextRequest
 import com.percontext.app.domain.dailycontext.GenerateDailyContextUseCase
+import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
 import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.model.VoiceRecord
@@ -137,8 +138,8 @@ class AppContainer(
     override fun contextDays(firstDay: String, endExclusive: String) =
         dailyContextRepository.observeDays(firstDay, endExclusive)
 
-    override fun recordingsByDay(startMillis: Long, endExclusiveMillis: Long, zoneId: String) =
-        voiceRecordRepository.recordingsByDay(startMillis, endExclusiveMillis, zoneId)
+    override fun recordingsByDay(range: LocalDateRange) =
+        voiceRecordRepository.recordingsByDay(range)
 
     override val providerPresets = LlmProviderPresets.all
     override val providerSettings = llmSettingsRepository.settings

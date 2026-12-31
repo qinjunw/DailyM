@@ -26,7 +26,7 @@ class DailyContextDaoTest {
             database.recordDao().insert(
                 RecordEntity("r", 1L, 1000L, "/r.m4a", "AAC", "RECORDED", "PROCESSING", "NOT_REQUESTED"),
             )
-            database.transcriptDao().saveSuccessfulTranscriptIfAbsent(
+            database.transcriptDao().saveOrRepairSuccessfulTranscript(
                 null,
                 TranscriptEntity("t", "r", "原文", "zh", "sherpa-onnx", "sensevoice", 2L, 2L),
                 emptyList(),

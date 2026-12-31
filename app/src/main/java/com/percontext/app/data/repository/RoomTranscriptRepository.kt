@@ -44,6 +44,6 @@ class RoomTranscriptRepository(
                 text = segment.text,
             )
         }
-        transcriptDao.saveSuccessfulTranscriptIfAbsent(request.requestId, transcript, segments)
+        transcriptDao.saveOrRepairSuccessfulTranscript(request.requestId, transcript, segments)
     }
 }

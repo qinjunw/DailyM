@@ -49,6 +49,7 @@ import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextStatus
+import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.llm.LlmProviderPresets
@@ -656,10 +657,10 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
     override fun contextDays(firstDay: String, endExclusive: String) = dailyContexts.map { list ->
         list.map { it.dayKey }.filter { it >= firstDay && it < endExclusive }
     }
-    override fun recordingsByDay(startMillis: Long, endExclusiveMillis: Long, zoneId: String) =
+    override fun recordingsByDay(range: LocalDateRange) =
         records.map { list ->
-            list.filter { it.createdAtMillis in startMillis until endExclusiveMillis }.groupBy(
-                { dayKeyAt(it.createdAtMillis, zoneId) },
+            list.filter { it.createdAtMillis in range.startMillis until range.endExclusiveMillis }.groupBy(
+                { dayKeyAt(it.createdAtMillis, range.zone.id) },
                 { RecordingSummary(it.id, it.createdAtMillis, it.durationMillis, it.transcriptStatus) },
             )
         }

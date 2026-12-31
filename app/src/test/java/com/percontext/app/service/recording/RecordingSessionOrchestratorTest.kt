@@ -388,7 +388,6 @@ private class PermanentlyBlockingNativeEngine : RecordingEngine {
             try {
                 CountDownLatch(1).await()
             } catch (_: InterruptedException) {
-                // Simulate a native call that never returns and ignores interruption.
             }
         }
     }

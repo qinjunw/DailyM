@@ -145,13 +145,12 @@ class RoomDailyContextSourceRepository(
         endExclusiveMillis: Long,
     ): List<DailyContextSource> = dao.findBetween(startMillis, endExclusiveMillis)
         .filter { hasValidTranscriptText(it.text) }
-        .mapIndexed { index, row ->
+        .map { row ->
             DailyContextSource(
                 recordId = row.recordId,
                 transcriptId = row.transcriptId,
                 recordedAtMillis = row.recordedAtMillis,
                 text = row.text,
-                position = index,
             )
         }
 }

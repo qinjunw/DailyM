@@ -64,7 +64,7 @@ class RecordDaoTest {
     fun deletingRecordCascadesToTranscriptAndSegments() = runTest {
         recordDao.insert(entity(id = "record_1", createdAtMillis = 1L))
         assertEquals(1, transcriptDao.queueIfRequestable("record_1", "request"))
-        transcriptDao.saveSuccessfulTranscriptIfAbsent(
+        transcriptDao.saveOrRepairSuccessfulTranscript(
             requestId = "request",
             transcript = TranscriptEntity(
                 id = "transcript_record_1",

@@ -6,18 +6,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-data class LocalDayRange(
-    val startMillis: Long,
-    val endExclusiveMillis: Long,
-)
+class LocalDateRange(first: LocalDate, endExclusive: LocalDate, zoneId: String) {
+    val zone: ZoneId = ZoneId.of(zoneId)
+    val startMillis: Long = first.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endExclusiveMillis: Long = endExclusive.atStartOfDay(zone).toInstant().toEpochMilli()
+}
 
-fun localDayRange(dayKey: String, zoneId: String): LocalDayRange {
-    val zone = ZoneId.of(zoneId)
+fun localDayRange(dayKey: String, zoneId: String): LocalDateRange {
     val day = LocalDate.parse(dayKey)
-    return LocalDayRange(
-        startMillis = day.atStartOfDay(zone).toInstant().toEpochMilli(),
-        endExclusiveMillis = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
-    )
+    return LocalDateRange(day, day.plusDays(1), zoneId)
 }
 
 fun dayKeyAt(epochMillis: Long, zoneId: String): String =

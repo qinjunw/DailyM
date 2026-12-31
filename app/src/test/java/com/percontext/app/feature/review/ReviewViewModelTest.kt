@@ -8,6 +8,7 @@ import com.percontext.app.domain.dailycontext.DailyContextRequestResult.Confirma
 import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextSelection
+import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.llm.LlmSettings
@@ -477,16 +478,12 @@ private class FakeReviewGateway(
         return MutableStateFlow(listOf(firstDay))
     }
 
-    override fun recordingsByDay(
-        startMillis: Long,
-        endExclusiveMillis: Long,
-        zoneId: String,
-    ): Flow<Map<String, List<RecordingSummary>>> {
-        readMonths += startMillis to endExclusiveMillis
+    override fun recordingsByDay(range: LocalDateRange): Flow<Map<String, List<RecordingSummary>>> {
+        readMonths += range.startMillis to range.endExclusiveMillis
         return MutableStateFlow(
-            recordings.filter { it.recordedAtMillis in startMillis until endExclusiveMillis }
+            recordings.filter { it.recordedAtMillis in range.startMillis until range.endExclusiveMillis }
                 .sortedByDescending { it.recordedAtMillis }
-                .groupBy { dayKeyAt(it.recordedAtMillis, zoneId) },
+                .groupBy { dayKeyAt(it.recordedAtMillis, range.zone.id) },
         ).onStart { beforeMonth() }
     }
 

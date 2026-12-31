@@ -3,6 +3,7 @@ package com.percontext.app.data.repository
 import com.percontext.app.data.db.RecordDao
 import com.percontext.app.data.db.RecordEntity
 import com.percontext.app.data.file.AudioFileStore
+import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.RecordingWindow
@@ -11,7 +12,6 @@ import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.RecordingDeletion
 import com.percontext.app.domain.repository.VoiceRecordRepository
 import java.time.Instant
-import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -31,17 +31,12 @@ class RoomVoiceRecordRepository(
         )
     }.flowOn(Dispatchers.Default)
 
-    fun recordingsByDay(
-        startMillis: Long,
-        endExclusiveMillis: Long,
-        zoneId: String,
-    ): Flow<Map<String, List<RecordingSummary>>> {
-        val zone = ZoneId.of(zoneId)
-        return recordDao.observeSummaries(startMillis, endExclusiveMillis)
+    fun recordingsByDay(range: LocalDateRange): Flow<Map<String, List<RecordingSummary>>> {
+        return recordDao.observeSummaries(range.startMillis, range.endExclusiveMillis)
             .distinctUntilChanged()
             .map { rows ->
                 rows.groupBy(
-                    keySelector = { Instant.ofEpochMilli(it.createdAtMillis).atZone(zone).toLocalDate().toString() },
+                    keySelector = { Instant.ofEpochMilli(it.createdAtMillis).atZone(range.zone).toLocalDate().toString() },
                     valueTransform = {
                         RecordingSummary(
                             recordId = it.id,

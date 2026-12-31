@@ -4,6 +4,7 @@ import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextApproval
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextRevision
+import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordingSummary
 import kotlinx.coroutines.flow.Flow
@@ -15,11 +16,7 @@ interface ReviewFeatureGateway {
 
     fun contextDays(firstDay: String, endExclusive: String): Flow<List<String>>
 
-    fun recordingsByDay(
-        startMillis: Long,
-        endExclusiveMillis: Long,
-        zoneId: String,
-    ): Flow<Map<String, List<RecordingSummary>>>
+    fun recordingsByDay(range: LocalDateRange): Flow<Map<String, List<RecordingSummary>>>
 
     suspend fun previousDailyContext(dayKey: String): DailyContextRevision?
 

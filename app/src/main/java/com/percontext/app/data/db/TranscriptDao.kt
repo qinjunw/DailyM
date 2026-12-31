@@ -63,7 +63,7 @@ interface TranscriptDao {
     suspend fun findSegments(transcriptId: String): List<TranscriptSegmentEntity>
 
     @Transaction
-    suspend fun saveSuccessfulTranscriptIfAbsent(
+    suspend fun saveOrRepairSuccessfulTranscript(
         requestId: String?,
         transcript: TranscriptEntity,
         segments: List<TranscriptSegmentEntity>,

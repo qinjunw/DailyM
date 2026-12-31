@@ -55,7 +55,7 @@ class TranscriptDaoTest {
         assertEquals(1, transcriptDao.queueIfRequestable("record_1", "retry"))
         assertEquals(0, transcriptDao.updateStatus("record_1", "first", "NOT_REQUESTED"))
         assertEquals(0, transcriptDao.updateStatus("record_1", "first", "FAILED"))
-        transcriptDao.saveSuccessfulTranscriptIfAbsent("first", transcript("旧结果"), emptyList())
+        transcriptDao.saveOrRepairSuccessfulTranscript("first", transcript("旧结果"), emptyList())
         assertEquals(null, transcriptDao.findByRecordId("record_1"))
         assertEquals("retry", recordDao.findById("record_1")?.transcriptionRequestId)
         assertEquals("QUEUED", recordDao.findById("record_1")?.transcriptStatus)
@@ -64,7 +64,7 @@ class TranscriptDaoTest {
         assertEquals(1, transcriptDao.updateStatus("record_1", "retry", "QUEUED"))
         assertEquals("retry", recordDao.findById("record_1")?.transcriptionRequestId)
         assertEquals(1, transcriptDao.updateStatus("record_1", "retry", "PROCESSING"))
-        transcriptDao.saveSuccessfulTranscriptIfAbsent("retry", transcript("新结果"), emptyList())
+        transcriptDao.saveOrRepairSuccessfulTranscript("retry", transcript("新结果"), emptyList())
         assertEquals(0, transcriptDao.updateStatus("record_1", "retry", "NOT_REQUESTED"))
         assertEquals(0, transcriptDao.cancelIfActive("record_1"))
         assertEquals("新结果", transcriptDao.findByRecordId("record_1")?.rawText)
@@ -94,7 +94,7 @@ class TranscriptDaoTest {
         assertEquals(legacy, transcriptDao.findByRecordId("record_1"))
         assertEquals(1, transcriptDao.queueIfRequestable("record_1", "retry"))
         assertEquals(1, transcriptDao.updateStatus("record_1", "retry", "PROCESSING"))
-        transcriptDao.saveSuccessfulTranscriptIfAbsent(
+        transcriptDao.saveOrRepairSuccessfulTranscript(
             requestId = "retry",
             transcript = transcript("好").copy(createdAtMillis = 25L, updatedAtMillis = 25L),
             segments = listOf(segment("new", "好")),
@@ -112,13 +112,13 @@ class TranscriptDaoTest {
         assertEquals(1, transcriptDao.queueIfRequestable("record_1", "first"))
         assertEquals(1, transcriptDao.updateStatus("record_1", "first", "PROCESSING"))
         val transcript = transcript(text = "第一版")
-        transcriptDao.saveSuccessfulTranscriptIfAbsent(
+        transcriptDao.saveOrRepairSuccessfulTranscript(
             requestId = "first",
             transcript = transcript,
             segments = listOf(segment(id = "old_0", text = "旧")),
         )
 
-        transcriptDao.saveSuccessfulTranscriptIfAbsent(
+        transcriptDao.saveOrRepairSuccessfulTranscript(
             requestId = "first",
             transcript = transcript.copy(
                 id = "replacement_transcript",

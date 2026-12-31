@@ -9,13 +9,14 @@ import com.percontext.app.domain.dailycontext.DailyContextRequestResult.Confirma
 import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextSelection
+import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.dailycontext.dayKeyAt
-import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import java.io.OutputStream
+import java.time.LocalDate
 import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -120,11 +121,8 @@ class ReviewViewModel(
         .flatMapLatest { (month, zoneId) ->
             val first = month.firstDayKey()
             val end = month.shifted(1).firstDayKey()
-            val recordings = gateway.recordingsByDay(
-                localDayRange(first, zoneId).startMillis,
-                localDayRange(end, zoneId).startMillis,
-                zoneId,
-            )
+            val range = LocalDateRange(LocalDate.parse(first), LocalDate.parse(end), zoneId)
+            val recordings = gateway.recordingsByDay(range)
             val cells = month.cells()
             val overview = combine(recordings, gateway.contextDays(first, end).distinctUntilChanged()) { byDay, days ->
                 cells.map { cell ->
