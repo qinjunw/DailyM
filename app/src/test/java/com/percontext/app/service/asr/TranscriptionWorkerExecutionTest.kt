@@ -2,6 +2,7 @@ package com.percontext.app.service.asr
 
 import android.content.pm.ServiceInfo
 import com.percontext.app.domain.asr.TranscriptResult
+import com.percontext.app.domain.asr.TranscriptionRequest
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.repository.TranscriptRepository
 import kotlinx.coroutines.CancellationException
@@ -40,7 +41,7 @@ class TranscriptionWorkerExecutionTest {
         val events = mutableListOf<String>()
 
         val succeeded = executeTranscriptionWorker(
-            recordId = RECORD_ID,
+            request = TranscriptionRequest(RECORD_ID, "job"),
             transcriptRepository = WorkerTranscriptRepository(),
             enterForeground = { events += "foreground" },
             operation = { events += "transcription" },
@@ -56,7 +57,7 @@ class TranscriptionWorkerExecutionTest {
         val transcriptRepository = WorkerTranscriptRepository()
 
         val succeeded = executeTranscriptionWorker(
-            recordId = RECORD_ID,
+            request = TranscriptionRequest(RECORD_ID, "job"),
             transcriptRepository = transcriptRepository,
             enterForeground = { error("foreground unavailable") },
             operation = { transcriptionStarted = true },
@@ -75,7 +76,7 @@ class TranscriptionWorkerExecutionTest {
 
         val request = launch {
             executeTranscriptionWorker(
-                recordId = RECORD_ID,
+                request = TranscriptionRequest(RECORD_ID, "job"),
                 transcriptRepository = transcriptRepository,
                 enterForeground = {
                     promotionStarted.complete(Unit)
@@ -101,7 +102,7 @@ class TranscriptionWorkerExecutionTest {
 
         val thrown = runCatching {
             executeTranscriptionWorker(
-                recordId = RECORD_ID,
+                request = TranscriptionRequest(RECORD_ID, "job"),
                 transcriptRepository = transcriptRepository,
                 enterForeground = { throw cancellation },
                 operation = { transcriptionStarted = true },
@@ -120,7 +121,7 @@ class TranscriptionWorkerExecutionTest {
     fun `worker cancellation remains cancellation`() = runTest {
         val result = runCatching {
             executeTranscriptionWorker(
-                recordId = RECORD_ID,
+                request = TranscriptionRequest(RECORD_ID, "job"),
                 transcriptRepository = WorkerTranscriptRepository(),
                 enterForeground = {},
                 operation = { throw CancellationException("cancelled") },
@@ -133,7 +134,7 @@ class TranscriptionWorkerExecutionTest {
     @Test
     fun `worker maps ordinary exception to failure`() = runTest {
         val succeeded = executeTranscriptionWorker(
-            recordId = RECORD_ID,
+            request = TranscriptionRequest(RECORD_ID, "job"),
             transcriptRepository = WorkerTranscriptRepository(),
             enterForeground = {},
             operation = { error("provider failed") },
@@ -153,14 +154,16 @@ private class WorkerTranscriptRepository(
     var status = TranscriptStatus.QUEUED
         private set
 
-    override suspend fun queueIfRequestable(recordId: String): Boolean = false
+    override suspend fun queueIfRequestable(request: TranscriptionRequest): Boolean = false
 
-    override suspend fun setStatus(recordId: String, status: TranscriptStatus): Boolean {
+    override suspend fun cancelIfActive(recordId: String): Boolean = false
+
+    override suspend fun setStatus(request: TranscriptionRequest, status: TranscriptStatus): Boolean {
         currentCoroutineContext().ensureActive()
         statusFailure?.let { throw it }
         this.status = status
         return true
     }
 
-    override suspend fun saveSuccessful(recordId: String, result: TranscriptResult) = Unit
+    override suspend fun saveSuccessful(request: TranscriptionRequest, result: TranscriptResult) = Unit
 }

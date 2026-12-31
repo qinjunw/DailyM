@@ -540,6 +540,7 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
     override fun stopRecording() = Unit
     override fun isTranscriptionAvailable() = true
     override suspend fun requestTranscription(recordId: String) = true
+    override suspend fun cancelTranscription(recordId: String) = true
     override suspend fun deleteRecording(recordId: String) = false
     override fun toggle(record: VoiceRecord) = Unit
     override fun seekTo(recordId: String, fraction: Float) = Unit

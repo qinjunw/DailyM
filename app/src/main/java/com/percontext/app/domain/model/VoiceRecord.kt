@@ -33,5 +33,6 @@ enum class TranscriptStatus {
     QUEUED,
     PROCESSING,
     SUCCEEDED,
+    NO_SPEECH,
     FAILED,
 }

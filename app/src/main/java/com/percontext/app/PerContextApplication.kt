@@ -21,8 +21,8 @@ import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.GenerateDailyContextUseCase
 import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
 import com.percontext.app.domain.asr.RequestTranscriptionUseCase
-import com.percontext.app.domain.asr.SingleSessionAsrProvider
 import com.percontext.app.domain.asr.TranscribeRecordUseCase
+import com.percontext.app.domain.asr.TranscriptionRequest
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.DeleteRecordingUseCase
 import com.percontext.app.domain.recording.RecordingFeatureGateway
@@ -69,11 +69,9 @@ class AppContainer(
         RoomTranscriptRepository(database.transcriptDao())
     private val senseVoiceModelStore by lazy { SenseVoiceModelStore.create(context) }
     private val transcribeRecordUseCase by lazy {
-        val asrProvider = SingleSessionAsrProvider(
-            delegate = SenseVoiceAsrProvider(
-                audioDecoder = AndroidPcmAudioDecoder(context),
-                modelStore = senseVoiceModelStore,
-            ),
+        val asrProvider = SenseVoiceAsrProvider(
+            audioDecoder = AndroidPcmAudioDecoder(context),
+            modelStore = senseVoiceModelStore,
             recordingSession = recordingSessionStore.session,
         )
         TranscribeRecordUseCase(
@@ -141,6 +139,9 @@ class AppContainer(
     override suspend fun requestTranscription(recordId: String): Boolean =
         requestTranscriptionUseCase(recordId)
 
+    override suspend fun cancelTranscription(recordId: String): Boolean =
+        requestTranscriptionUseCase.cancel(recordId)
+
     override suspend fun deleteRecording(recordId: String): Boolean =
         deleteRecordingUseCase(recordId)
 
@@ -159,7 +160,7 @@ class AppContainer(
     override suspend fun clearProviderApiKey(providerId: String) =
         llmSettingsRepository.clearApiKey(providerId)
 
-    suspend fun transcribeRecord(recordId: String) = transcribeRecordUseCase(recordId)
+    suspend fun transcribeRecord(request: TranscriptionRequest) = transcribeRecordUseCase(request)
 
     suspend fun generateDailyContext(scope: DailyContextScope) = generateDailyContextUseCase(scope)
 }

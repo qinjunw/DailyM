@@ -10,14 +10,17 @@ import com.percontext.app.core.media.PcmAudioDecoder
 import com.percontext.app.core.media.PcmDecodeResult
 import com.percontext.app.core.media.PcmWindowChunker
 import com.percontext.app.domain.asr.AsrProvider
+import com.percontext.app.domain.asr.SingleSessionAsrProvider
 import com.percontext.app.domain.asr.TranscriptResult
 import com.percontext.app.domain.asr.TranscriptSegment
+import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 internal fun interface SenseVoiceRecognizerSessionFactory {
@@ -30,52 +33,65 @@ internal interface SenseVoiceRecognizerSession : AutoCloseable {
 
 class SenseVoiceAsrProvider internal constructor(
     private val audioDecoder: PcmAudioDecoder,
-    private val modelStore: SenseVoiceModelStore,
+    requireModelFiles: () -> SenseVoiceModelFiles,
+    recordingSession: StateFlow<RecordingSession>,
     private val dispatcher: CoroutineDispatcher,
-    private val sessionFactory: SenseVoiceRecognizerSessionFactory,
+    sessionFactory: SenseVoiceRecognizerSessionFactory,
     private val windowSampleCount: Int,
 ) : AsrProvider {
     constructor(
         audioDecoder: PcmAudioDecoder,
         modelStore: SenseVoiceModelStore,
+        recordingSession: StateFlow<RecordingSession>,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) : this(
         audioDecoder = audioDecoder,
-        modelStore = modelStore,
+        requireModelFiles = modelStore::requireReady,
+        recordingSession = recordingSession,
         dispatcher = dispatcher,
         sessionFactory = NativeSenseVoiceRecognizerSessionFactory,
         windowSampleCount = DEFAULT_WINDOW_SAMPLE_COUNT,
     )
 
-    override suspend fun transcribe(audioLocation: String): TranscriptResult = withContext(dispatcher) {
+    private val sessions = SingleSessionAsrProvider(
+        recordingSession = recordingSession,
+        openSession = { sessionFactory.create(requireModelFiles()) },
+        recognize = ::recognize,
+    )
+
+    override suspend fun transcribe(
+        audioLocation: String,
+        onReady: suspend () -> Unit,
+    ): TranscriptResult = withContext(dispatcher) {
+        sessions.transcribe(audioLocation, onReady)
+    }
+
+    private suspend fun recognize(
+        session: SenseVoiceRecognizerSession,
+        audioLocation: String,
+    ): TranscriptResult {
         val transcriptionContext = currentCoroutineContext()
-        transcriptionContext.ensureActive()
-        val modelFiles = modelStore.requireReady()
-        val session = sessionFactory.create(modelFiles)
-        try {
+        val transcriptChunks = mutableListOf<TranscriptResult>()
+        val chunker = PcmWindowChunker(windowSampleCount) { window ->
             transcriptionContext.ensureActive()
-            val transcriptChunks = mutableListOf<TranscriptResult>()
-            val chunker = PcmWindowChunker(windowSampleCount) { window ->
-                val offsetMillis = window.startSampleIndex * 1_000L /
-                    PcmDecodeResult.TARGET_SAMPLE_RATE
-                transcriptionContext.ensureActive()
-                val result = session.transcribeWindow(window.samples)
-                transcriptionContext.ensureActive()
-                transcriptChunks += result.offsetBy(offsetMillis)
-            }
-            audioDecoder.decodeMono16Khz(audioLocation) { samples ->
-                transcriptionContext.ensureActive()
-                chunker.accept(samples)
-            }
+            if (window.samples.none { abs(it) > SILENCE_PEAK }) return@PcmWindowChunker
+            val offsetMillis = window.startSampleIndex * 1_000L /
+                PcmDecodeResult.TARGET_SAMPLE_RATE
+            val result = session.transcribeWindow(window.samples)
             transcriptionContext.ensureActive()
-            chunker.finish()
-            mergeTranscriptChunks(transcriptChunks)
-        } finally {
-            session.close()
+            transcriptChunks += result.offsetBy(offsetMillis)
         }
+        audioDecoder.decodeMono16Khz(audioLocation) { samples ->
+            transcriptionContext.ensureActive()
+            chunker.accept(samples)
+        }
+        transcriptionContext.ensureActive()
+        chunker.finish()
+        return mergeTranscriptChunks(transcriptChunks)
     }
 
     private companion object {
+        const val SILENCE_PEAK = 16f / 32_768f
         const val WINDOW_DURATION_SECONDS = 30
         const val DEFAULT_WINDOW_SAMPLE_COUNT =
             PcmDecodeResult.TARGET_SAMPLE_RATE * WINDOW_DURATION_SECONDS

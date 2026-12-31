@@ -37,6 +37,7 @@ class SenseVoiceAsrProviderTest {
         val provider = SenseVoiceAsrProvider(
             audioDecoder = AndroidPcmAudioDecoder(context),
             modelStore = modelStore,
+            recordingSession = application.container.recordingSession,
         )
 
         val result = provider.transcribe(record.audioLocation)

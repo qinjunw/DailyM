@@ -3,7 +3,10 @@ package com.percontext.app.domain.asr
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.repository.TranscriptRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,7 +23,42 @@ class RequestTranscriptionUseCaseTest {
 
         assertTrue(started)
         assertEquals(listOf(TranscriptStatus.QUEUED), transcripts.statuses)
-        assertEquals(listOf(RECORD_ID), scheduler.requests)
+        assertEquals(listOf(RECORD_ID), scheduler.requests.map { it.recordId })
+        assertEquals(transcripts.active, scheduler.requests.single())
+        assertTrue(scheduler.requests.single().requestId != null)
+    }
+
+    @Test
+    fun `cancelling a queued request lets a new request run under a different id`() = runTest {
+        val transcripts = RequestTranscriptRepository()
+        val scheduler = RequestScheduler()
+        val request = RequestTranscriptionUseCase(transcripts, scheduler)
+
+        assertTrue(request(RECORD_ID))
+        assertTrue(request.cancel(RECORD_ID))
+        assertFalse(request.cancel(RECORD_ID))
+        assertEquals(listOf(RECORD_ID), scheduler.cancellations)
+        assertEquals(TranscriptStatus.NOT_REQUESTED, transcripts.statuses.last())
+        assertTrue(request(RECORD_ID))
+        assertEquals(2, scheduler.requests.map { it.requestId }.distinct().size)
+    }
+
+    @Test
+    fun `retry cannot be cancelled by cancellation still reaching WorkManager`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val scheduler = RequestScheduler(onCancel = { release.await() })
+        val request = RequestTranscriptionUseCase(RequestTranscriptRepository(), scheduler)
+        assertTrue(request(RECORD_ID))
+
+        val cancel = async { request.cancel(RECORD_ID) }
+        yield()
+        val retry = async { request(RECORD_ID) }
+        yield()
+        assertEquals(1, scheduler.requests.size)
+        release.complete(Unit)
+        assertTrue(cancel.await())
+        assertTrue(retry.await())
+        assertEquals(2, scheduler.requests.size)
     }
 
     @Test
@@ -74,31 +112,45 @@ class RequestTranscriptionUseCaseTest {
 
 private class RequestScheduler(
     private val failure: Throwable? = null,
+    private val onCancel: suspend () -> Unit = {},
 ) : TranscriptionScheduler {
-    val requests = mutableListOf<String>()
+    val requests = mutableListOf<TranscriptionRequest>()
+    val cancellations = mutableListOf<String>()
 
-    override suspend fun enqueue(recordId: String) {
-        requests += recordId
+    override suspend fun enqueue(request: TranscriptionRequest) {
+        requests += request
         failure?.let { throw it }
+    }
+
+    override suspend fun cancel(recordId: String) {
+        cancellations += recordId
+        onCancel()
     }
 }
 
-private class RequestTranscriptRepository(
-    private var requestable: Boolean = true,
-) : TranscriptRepository {
+private class RequestTranscriptRepository : TranscriptRepository {
     val statuses = mutableListOf<TranscriptStatus>()
+    var active: TranscriptionRequest? = null
 
-    override suspend fun queueIfRequestable(recordId: String): Boolean {
-        if (!requestable) return false
-        requestable = false
+    override suspend fun queueIfRequestable(request: TranscriptionRequest): Boolean {
+        if (active != null) return false
+        active = request
         statuses += TranscriptStatus.QUEUED
         return true
     }
 
-    override suspend fun setStatus(recordId: String, status: TranscriptStatus): Boolean {
+    override suspend fun cancelIfActive(recordId: String): Boolean {
+        if (active?.recordId != recordId) return false
+        active = null
+        statuses += TranscriptStatus.NOT_REQUESTED
+        return true
+    }
+
+    override suspend fun setStatus(request: TranscriptionRequest, status: TranscriptStatus): Boolean {
+        if (request != active) return false
         statuses += status
         return true
     }
 
-    override suspend fun saveSuccessful(recordId: String, result: TranscriptResult) = Unit
+    override suspend fun saveSuccessful(request: TranscriptionRequest, result: TranscriptResult) = Unit
 }

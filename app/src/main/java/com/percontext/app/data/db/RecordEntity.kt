@@ -18,4 +18,5 @@ data class RecordEntity(
     val recordStatus: String,
     val transcriptStatus: String,
     val contextStatus: String,
+    val transcriptionRequestId: String? = null,
 )

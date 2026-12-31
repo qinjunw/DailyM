@@ -97,6 +97,7 @@ internal fun RecordingCard(
     val transcriptionRunning = record.transcriptStatus == TranscriptStatus.QUEUED ||
         record.transcriptStatus == TranscriptStatus.PROCESSING
     val transcriptionRequestable = record.transcriptStatus == TranscriptStatus.NOT_REQUESTED ||
+        record.transcriptStatus == TranscriptStatus.NO_SPEECH ||
         record.transcriptStatus == TranscriptStatus.FAILED
     val recordingLabel = if (record.status == RecordStatus.CORRUPTED) {
         "文件可能损坏"
@@ -261,10 +262,14 @@ private fun TranscriptionStatusMessage(
 
         TranscriptStatus.SUCCEEDED -> Unit
 
-        TranscriptStatus.FAILED -> {
+        TranscriptStatus.NO_SPEECH, TranscriptStatus.FAILED -> {
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "转写失败，录音已保留",
+                text = if (record.transcriptStatus == TranscriptStatus.NO_SPEECH) {
+                    "未识别到有效语音"
+                } else {
+                    "转写失败，录音已保留"
+                },
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )

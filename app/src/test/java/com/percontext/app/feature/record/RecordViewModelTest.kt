@@ -163,6 +163,8 @@ private class FakeRecordingFeatureGateway(
         return true
     }
 
+    override suspend fun cancelTranscription(recordId: String): Boolean = true
+
     override suspend fun deleteRecording(recordId: String): Boolean {
         events += "delete:$recordId"
         return true

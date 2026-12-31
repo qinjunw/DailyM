@@ -152,6 +152,7 @@ private fun DayRecordingRow(recording: RecordingSummary, zoneId: String) {
         TranscriptStatus.QUEUED,
         TranscriptStatus.PROCESSING,
         -> "转写中" to RecordColor
+        TranscriptStatus.NO_SPEECH -> "未识别到有效语音" to MutedColor
         TranscriptStatus.FAILED -> "转写失败" to MaterialTheme.colorScheme.error
         TranscriptStatus.NOT_REQUESTED -> "未转写" to MutedColor
     }

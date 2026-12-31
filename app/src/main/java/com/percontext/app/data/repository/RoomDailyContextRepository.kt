@@ -5,6 +5,7 @@ import com.percontext.app.data.db.DailyContextEntity
 import com.percontext.app.data.db.DailyContextRow
 import com.percontext.app.data.db.DailyContextSourceDao
 import com.percontext.app.data.db.DailyContextSourceEntity
+import com.percontext.app.domain.asr.hasValidTranscriptText
 import com.percontext.app.domain.dailycontext.DAILY_CONTEXT_SCHEMA_VERSION
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextFailureCode
@@ -156,6 +157,7 @@ class RoomDailyContextSourceRepository(
         startMillis: Long,
         endExclusiveMillis: Long,
     ): List<DailyContextSource> = dao.findBetween(startMillis, endExclusiveMillis)
+        .filter { hasValidTranscriptText(it.text) }
         .mapIndexed { index, row ->
             DailyContextSource(
                 recordId = row.recordId,

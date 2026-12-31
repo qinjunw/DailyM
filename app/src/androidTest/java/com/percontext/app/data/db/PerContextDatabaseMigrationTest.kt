@@ -178,6 +178,38 @@ class PerContextDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun version4OnlyMarksUnusableSuccessfulTranscriptsForRetry() = runTest {
+        helper.createDatabase(4).use { database ->
+            listOf("。", "  ", "我。", "7").forEachIndexed { index, text ->
+                database.execute(
+                    """
+                    INSERT INTO records VALUES (
+                        'r$index', $index, 100, 'file$index', 'AAC-LC/M4A',
+                        'RECORDED', 'SUCCEEDED', 'NOT_REQUESTED'
+                    )
+                    """.trimIndent(),
+                )
+                database.execute(
+                    """
+                    INSERT INTO transcripts VALUES (
+                        't$index', 'r$index', '$text', 'zh', 'local', 'model', 30, 40
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        helper.runMigrationsAndValidate(5, emptyList()).use { database ->
+            assertEquals(2L, database.long("SELECT COUNT(*) FROM records WHERE transcriptStatus = 'NO_SPEECH'"))
+            assertEquals("SUCCEEDED", database.text("SELECT transcriptStatus FROM records WHERE id = 'r2'"))
+            assertEquals("SUCCEEDED", database.text("SELECT transcriptStatus FROM records WHERE id = 'r3'"))
+            assertEquals("。", database.text("SELECT rawText FROM transcripts WHERE id = 't0'"))
+            assertEquals(4L, database.long("SELECT COUNT(*) FROM transcripts"))
+            assertEquals(4L, database.long("SELECT COUNT(*) FROM records WHERE transcriptionRequestId IS NULL"))
+        }
+    }
+
     private fun assertForeignKey(
         database: SQLiteConnection,
         table: String,

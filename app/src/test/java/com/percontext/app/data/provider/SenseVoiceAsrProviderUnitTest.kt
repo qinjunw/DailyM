@@ -2,14 +2,19 @@ package com.percontext.app.data.provider
 
 import com.percontext.app.core.media.PcmAudioDecoder
 import com.percontext.app.core.media.PcmDecodeResult
+import com.percontext.app.domain.asr.NoSpeechRecognizedException
 import com.percontext.app.domain.asr.TranscriptResult
 import com.percontext.app.domain.asr.TranscriptSegment
+import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -21,6 +26,93 @@ import org.junit.rules.TemporaryFolder
 class SenseVoiceAsrProviderUnitTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun `digital silence never reaches a recognizer that would invent speech`() = runTest {
+        for (peak in listOf(0, 10, -10, 16, -16)) {
+            val samples = FloatArray(24_000)
+            samples[8_000] = peak / 32_768f
+            val session = FakeRecognizerSession(ArrayDeque(listOf(transcript("嗯嗯。", 0L))))
+            val provider = SenseVoiceAsrProvider(
+                audioDecoder = FakePcmAudioDecoder(listOf(samples)),
+                requireModelFiles = readyModelStore()::requireReady,
+                recordingSession = MutableStateFlow(RecordingSession.Idle),
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+                sessionFactory = SenseVoiceRecognizerSessionFactory { session },
+                windowSampleCount = 480_000,
+            )
+
+            val error = runCatching { provider.transcribe("silent") }.exceptionOrNull()
+
+            assertTrue("peak $peak", error is NoSpeechRecognizedException)
+            assertTrue(session.receivedWindows.isEmpty())
+            assertTrue(session.closed)
+        }
+    }
+
+    @Test
+    fun `quiet speech after a silent window keeps its text and original timestamps`() = runTest {
+        val session = FakeRecognizerSession(
+            ArrayDeque(listOf(transcript("嗯嗯。", 2L), transcript("好", 3L))),
+        )
+        val speech = FloatArray(17)
+        speech[15] = -17 / 32_768f
+        speech[16] = 17 / 32_768f
+        val provider = SenseVoiceAsrProvider(
+            audioDecoder = FakePcmAudioDecoder(listOf(FloatArray(16), speech)),
+            requireModelFiles = readyModelStore()::requireReady,
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            sessionFactory = SenseVoiceRecognizerSessionFactory { session },
+            windowSampleCount = 16,
+        )
+
+        val result = provider.transcribe("quiet")
+
+        assertEquals("嗯嗯。\n好", result.text)
+        assertEquals(listOf(3L, 5L), result.segments.map { it.startMillis })
+        assertEquals(listOf(16, 1), session.receivedWindows.map { it.size })
+    }
+
+    @Test
+    fun `queued recordings share one session and release it when idle`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val sessions = mutableListOf<FakeRecognizerSession>()
+        val modelStore = readyModelStore()
+        var checks = 0
+        val provider = SenseVoiceAsrProvider(
+            audioDecoder = FakePcmAudioDecoder(listOf(FloatArray(4) { 0.1f }), afterChunks = { release.await() }),
+            requireModelFiles = {
+                checks++
+                modelStore.requireReady()
+            },
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            sessionFactory = SenseVoiceRecognizerSessionFactory {
+                assertEquals(sessions.size + 1, checks)
+                FakeRecognizerSession(ArrayDeque(listOf(transcript("好", 0L), transcript("OK", 1L))))
+                    .also(sessions::add)
+            },
+            windowSampleCount = 4,
+        )
+
+        val first = async { provider.transcribe("first") }
+        val second = async { provider.transcribe("second") }
+        runCurrent()
+        assertEquals(1, sessions.single().receivedWindows.size)
+        release.complete(Unit)
+        assertEquals("好", first.await().text)
+        assertEquals("OK", second.await().text)
+        assertEquals(1, checks)
+        assertEquals(1, sessions.size)
+        assertEquals(2, sessions.single().receivedWindows.size)
+        assertTrue(sessions.single().closed)
+
+        assertEquals("好", provider.transcribe("after idle").text)
+        assertEquals(2, checks)
+        assertEquals(2, sessions.size)
+        assertTrue(sessions.last().closed)
+    }
 
     @Test
     fun `provider reuses one session and bounds every recognition window`() = runTest {
@@ -40,7 +132,8 @@ class SenseVoiceAsrProviderUnitTest {
                     FloatArray(13) { (it + 7).toFloat() },
                 ),
             ),
-            modelStore = readyModelStore(),
+            requireModelFiles = readyModelStore()::requireReady,
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
             sessionFactory = SenseVoiceRecognizerSessionFactory {
                 sessionCount += 1
@@ -65,8 +158,9 @@ class SenseVoiceAsrProviderUnitTest {
             failure = IllegalStateException("native decode failed"),
         )
         val provider = SenseVoiceAsrProvider(
-            audioDecoder = FakePcmAudioDecoder(listOf(FloatArray(4))),
-            modelStore = readyModelStore(),
+            audioDecoder = FakePcmAudioDecoder(listOf(FloatArray(4) { 0.1f })),
+            requireModelFiles = readyModelStore()::requireReady,
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
             sessionFactory = SenseVoiceRecognizerSessionFactory { session },
             windowSampleCount = 4,
@@ -76,6 +170,7 @@ class SenseVoiceAsrProviderUnitTest {
             provider.transcribe(temporaryFolder.newFile("failure.m4a").absolutePath)
         }
 
+        assertEquals(1, session.receivedWindows.size)
         assertTrue(result.isFailure)
         assertTrue(session.closed)
     }
@@ -90,7 +185,8 @@ class SenseVoiceAsrProviderUnitTest {
                 chunks = emptyList(),
                 failure = IllegalStateException("media decode failed"),
             ),
-            modelStore = readyModelStore(),
+            requireModelFiles = readyModelStore()::requireReady,
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
             sessionFactory = SenseVoiceRecognizerSessionFactory { session },
             windowSampleCount = 4,
@@ -112,13 +208,14 @@ class SenseVoiceAsrProviderUnitTest {
         )
         val provider = SenseVoiceAsrProvider(
             audioDecoder = FakePcmAudioDecoder(
-                chunks = listOf(FloatArray(4)),
+                chunks = listOf(FloatArray(4) { 0.1f }),
                 afterChunks = {
                     decoderBlocked.complete(Unit)
                     awaitCancellation()
                 },
             ),
-            modelStore = readyModelStore(),
+            requireModelFiles = readyModelStore()::requireReady,
+            recordingSession = MutableStateFlow(RecordingSession.Idle),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
             sessionFactory = SenseVoiceRecognizerSessionFactory { session },
             windowSampleCount = 4,

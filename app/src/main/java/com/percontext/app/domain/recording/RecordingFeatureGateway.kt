@@ -26,5 +26,7 @@ interface RecordingFeatureGateway {
 
     suspend fun requestTranscription(recordId: String): Boolean
 
+    suspend fun cancelTranscription(recordId: String): Boolean
+
     suspend fun deleteRecording(recordId: String): Boolean
 }
