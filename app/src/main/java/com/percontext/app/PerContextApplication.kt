@@ -174,6 +174,12 @@ class AppContainer(
     override suspend fun previousDailyContext(dayKey: String) =
         dailyContextRepository.findPrevious(dayKey)
 
+    override suspend fun cancelWaiting(dayKey: String, requestId: String): Boolean {
+        if (!dailyContextRepository.cancelQueued(dayKey, requestId)) return false
+        dailyContextScheduler.cancel(requestId)
+        return true
+    }
+
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,

@@ -9,6 +9,7 @@ import com.percontext.app.domain.dailycontext.DailyContextRequestResult.Confirma
 import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextSelection
+import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.llm.LlmProviderPresets
@@ -226,6 +227,22 @@ class ReviewViewModel(
         val current = calendarState.value
         if (visible.selectedDayKey != current.selectedDayKey || visible.zoneId != current.zoneId) return
         enqueueDailyContext(visible.selectedDayKey, visible.zoneId, visible.selection)
+    }
+
+    fun cancelWaiting(context: DailyContext?) {
+        val requestId = context?.requestId ?: return
+        if (context.status != DailyContextStatus.QUEUED || context.dayKey != calendarState.value.selectedDayKey) return
+        viewModelScope.launch {
+            val message = try {
+                if (gateway.cancelWaiting(context.dayKey, requestId)) "已取消等待，本次未发送"
+                else "任务已开始或结束，无法取消等待"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "无法确认是否已取消，请查看任务状态"
+            }
+            mutableMessages.emit(message)
+        }
     }
 
     fun confirmRegeneration(scope: DailyContextScope) {

@@ -20,6 +20,8 @@ interface ReviewFeatureGateway {
 
     suspend fun previousDailyContext(dayKey: String): DailyContextRevision?
 
+    suspend fun cancelWaiting(dayKey: String, requestId: String): Boolean
+
     suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,

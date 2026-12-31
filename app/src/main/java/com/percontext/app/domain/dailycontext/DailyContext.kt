@@ -17,6 +17,7 @@ data class DailyContext(
     val generatedAtMillis: Long?,
     val updatedAtMillis: Long,
     val failureCode: DailyContextFailureCode? = null,
+    val requestId: String? = null,
 )
 
 data class DailyContextRevision(
@@ -54,7 +55,9 @@ enum class DailyContextStatus {
     QUEUED,
     PROCESSING,
     SUCCEEDED,
-    FAILED,
+    FAILED;
+
+    val isActive: Boolean get() = this == QUEUED || this == PROCESSING
 }
 
 sealed interface DailyContextApproval

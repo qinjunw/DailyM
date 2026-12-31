@@ -489,6 +489,45 @@ class ReviewScreenTest {
     }
 
     @Test
+    fun waitingCanBeCancelledBeforeFirstGenerationOrRefreshButNotAfterProcessingStarts() {
+        val queued = successfulContext().copy(status = DailyContextStatus.QUEUED, requestId = "waiting")
+        val context = mutableStateOf(queued.copy(content = null, structuredJson = null))
+        var cancellations = 0
+        composeRule.setContent {
+            PerContextTheme {
+                ReviewScreen(
+                    state = reviewState(listOf(transcribed)).copy(selectedContext = context.value),
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDay = {},
+                    onRequestDailyContext = { error("must not send") },
+                    onCancelWaiting = { cancellations++ },
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("取消等待").performScrollTo().performClick()
+        composeRule.runOnIdle { context.value = queued }
+        composeRule.onNodeWithText("取消等待").performScrollTo().performClick()
+        composeRule.onNodeWithText("删除前的回顾").performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(2, cancellations)
+            context.value = queued.copy(status = DailyContextStatus.PROCESSING)
+        }
+        composeRule.onNodeWithText("取消等待").assertDoesNotExist()
+        composeRule.runOnIdle {
+            context.value = queued.copy(
+                status = DailyContextStatus.FAILED,
+                requestId = null,
+                failureCode = DailyContextFailureCode.CANCELLED,
+            )
+        }
+        composeRule.onNodeWithText("已取消", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("刷新回顾").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun changesBeforeDeliveryExplainWhyNothingWasSentAndOfferConfirmation() {
         val original = successfulContext().copy(
             status = DailyContextStatus.FAILED,

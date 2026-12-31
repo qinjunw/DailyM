@@ -8,6 +8,7 @@ import com.percontext.app.domain.dailycontext.DailyContextRequestResult.Confirma
 import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextSelection
+import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.dailycontext.LocalDateRange
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
@@ -156,6 +157,26 @@ class ReviewViewModelTest {
             ),
             gateway.requests,
         )
+    }
+
+    @Test
+    fun `a stale day or processing request cannot be cancelled from the waiting action`() = runTest {
+        val gateway = FakeReviewGateway()
+        val day = "2026-08-27"
+        val zone = "Asia/Hong_Kong"
+        val viewModel = ReviewViewModel(gateway) { reviewTime(2026, Calendar.AUGUST, 27, 12, 0, zone) }
+        val waiting = DailyContext(
+            dayKey = day, zoneId = zone, content = null, structuredJson = null, providerId = null,
+            model = null, status = DailyContextStatus.QUEUED, inputFingerprint = null, sourceCount = 0,
+            generatedAtMillis = null, updatedAtMillis = 0L, requestId = "shown",
+        )
+        viewModel.cancelWaiting(waiting)
+        viewModel.cancelWaiting(waiting.copy(status = DailyContextStatus.PROCESSING))
+        viewModel.cancelWaiting(waiting.copy(requestId = null))
+        viewModel.selectDay("2026-08-28")
+        viewModel.cancelWaiting(waiting)
+        assertEquals(listOf(day to "shown"), gateway.cancelRequests)
+        assertTrue(gateway.requests.isEmpty())
     }
 
     @Test
@@ -490,6 +511,13 @@ private class FakeReviewGateway(
     val requests = mutableListOf<Triple<String, String, DailyContextApproval>>()
 
     override suspend fun previousDailyContext(dayKey: String) = null
+
+    val cancelRequests = mutableListOf<Pair<String, String>>()
+
+    override suspend fun cancelWaiting(dayKey: String, requestId: String): Boolean {
+        cancelRequests += dayKey to requestId
+        return true
+    }
 
     override suspend fun requestDailyContext(
         dayKey: String,

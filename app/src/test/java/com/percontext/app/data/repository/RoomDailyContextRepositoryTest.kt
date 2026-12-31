@@ -83,6 +83,24 @@ class RoomDailyContextRepositoryTest {
     }
 
     @Test
+    fun `queue cancellation uses the displayed request and leaves the last review readable`() = runTest {
+        val repository = RoomDailyContextRepository(FakeDailyContextDao())
+        val original = successfulContext()
+        val day = original.dayKey
+        repository.storeReview(original, emptyList())
+        val waiting = repository.queue()
+        val shown = requireNotNull(repository.observeDay(day).first())
+        assertEquals(waiting.id.toString(), shown.requestId)
+        assertTrue(repository.cancelQueued(day, requireNotNull(shown.requestId)))
+        val after = requireNotNull(repository.find(day))
+        assertEquals(null, after.requestId)
+        assertEquals(DailyContextFailureCode.CANCELLED, after.failureCode)
+        assertEquals(original.content, after.content)
+        assertEquals(null, repository.findPrevious(day))
+        assertEquals(false, repository.markProcessing(waiting, 200L))
+    }
+
+    @Test
     fun `processing refresh keeps the fingerprint of the displayed successful content`() = runTest {
         val dao = FakeDailyContextDao()
         val repository = RoomDailyContextRepository(dao)
@@ -244,6 +262,13 @@ private class FakeDailyContextDao : DailyContextDao {
         if (entity?.dayKey != context.dayKey) return 0
         entity = context
         publish()
+        return 1
+    }
+
+    override suspend fun cancelQueued(dayKey: String, requestId: String, updatedAtMillis: Long): Int {
+        val current = findEntity(dayKey)
+        if (current?.status != "QUEUED" || current.requestId != requestId) return 0
+        markFailed(dayKey, requestId, "CANCELLED", updatedAtMillis)
         return 1
     }
 

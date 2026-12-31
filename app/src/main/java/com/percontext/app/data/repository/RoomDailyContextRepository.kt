@@ -69,6 +69,9 @@ class RoomDailyContextRepository(
             ),
         )
 
+    suspend fun cancelQueued(dayKey: String, requestId: String): Boolean =
+        dao.cancelQueued(dayKey, requestId, System.currentTimeMillis()) == 1
+
     override suspend fun markProcessing(request: DailyContextRequest, updatedAtMillis: Long): Boolean =
         dao.markProcessing(request.scope.dayKey, request.id.toString(), updatedAtMillis) == 1
 
@@ -133,6 +136,7 @@ class RoomDailyContextRepository(
             generatedAtMillis = entity.generatedAtMillis,
             updatedAtMillis = entity.updatedAtMillis,
             failureCode = entity.failureCode?.let(DailyContextFailureCode::valueOf),
+            requestId = entity.requestId,
         )
     }
 }

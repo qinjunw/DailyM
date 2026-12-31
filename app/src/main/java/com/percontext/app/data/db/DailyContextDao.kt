@@ -94,6 +94,15 @@ interface DailyContextDao {
     )
     suspend fun markFailed(dayKey: String, requestId: String, failureCode: String, updatedAtMillis: Long)
 
+    @Query(
+        """
+        UPDATE daily_contexts SET status = 'FAILED', requestId = NULL,
+            failureCode = 'CANCELLED', updatedAtMillis = :updatedAtMillis
+        WHERE dayKey = :dayKey AND requestId = :requestId AND status = 'QUEUED'
+        """,
+    )
+    suspend fun cancelQueued(dayKey: String, requestId: String, updatedAtMillis: Long): Int
+
     @Transaction
     suspend fun saveWithSources(
         requestId: String,

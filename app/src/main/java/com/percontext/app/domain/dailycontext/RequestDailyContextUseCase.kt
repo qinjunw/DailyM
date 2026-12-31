@@ -18,11 +18,7 @@ class RequestDailyContextUseCase(
         approval: DailyContextApproval,
     ): DailyContextRequestResult {
         val current = contextRepository.find(dayKey)
-        if (current?.status == DailyContextStatus.QUEUED ||
-            current?.status == DailyContextStatus.PROCESSING
-        ) {
-            return DailyContextRequestResult.ALREADY_RUNNING
-        }
+        if (current?.status?.isActive == true) return DailyContextRequestResult.ALREADY_RUNNING
 
         val sources = sourceRepository.orderedSources(dayKey, zoneId)
         if (sources.isEmpty()) return DailyContextRequestResult.NO_TRANSCRIPTS

@@ -717,6 +717,8 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
     }
     override fun release() = Unit
     override suspend fun previousDailyContext(dayKey: String) = null
+    override suspend fun cancelWaiting(dayKey: String, requestId: String) = false
+
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,

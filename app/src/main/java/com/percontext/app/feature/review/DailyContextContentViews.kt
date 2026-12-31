@@ -21,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,20 +73,18 @@ internal fun DailyContextPreview(
     onOpen: () -> Unit,
     onRefresh: (() -> Unit)?,
     nextStep: String?,
+    onCancelWaiting: () -> Unit,
 ) {
     val content = requireNotNull(context.content)
-    val refreshing = context.status == DailyContextStatus.QUEUED ||
-        context.status == DailyContextStatus.PROCESSING
+    val refreshing = context.status.isActive
     Column(modifier = Modifier.fillMaxWidth()) {
         when {
             refreshing -> {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("正在刷新…", color = MutedColor, style = MaterialTheme.typography.labelMedium)
-                }
+                GenerationProgress(context, onCancelWaiting)
+                Spacer(Modifier.height(8.dp))
+            }
+            context.failureCode == DailyContextFailureCode.CANCELLED -> {
+                Text("刷新已取消，显示上次回顾", color = MutedColor, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(8.dp))
             }
             context.status == DailyContextStatus.FAILED -> {
@@ -131,6 +128,7 @@ internal fun DailyContextPreview(
             )
             DailyContextSectionPreview(content)
         }
+        if (refreshing) return@Column
         Spacer(Modifier.height(12.dp))
         if (onRefresh == null) {
             Text("没有可用于刷新的转写，原回顾仍可查看和导出", color = MutedColor)
@@ -138,13 +136,12 @@ internal fun DailyContextPreview(
         }
         OutlinedButton(
             onClick = onRefresh,
-            enabled = !refreshing,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
                 when {
-                    refreshing -> "刷新中…"
                     nextStep != null -> nextStep
+                    context.failureCode == DailyContextFailureCode.CANCELLED -> "刷新回顾"
                     context.failureCode?.requiresConfirmation == true -> "重新确认发送范围"
                     context.status == DailyContextStatus.FAILED -> "重试刷新"
                     else -> "刷新回顾"

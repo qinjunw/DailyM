@@ -69,6 +69,33 @@ class DailyContextDaoTest {
     }
 
     @Test
+    fun onlyTheShownWaitingRequestCanBeCancelledAndItsWorkerCannotStart() = runTest {
+        val database = Room.inMemoryDatabaseBuilder<PerContextDatabase>(
+            ApplicationProvider.getApplicationContext<Context>(),
+        ).setDriver(AndroidSQLiteDriver()).build()
+        try {
+            val dao = database.dailyContextDao()
+            val original = review("已有回顾", 10L)
+            val day = original.dayKey
+            dao.insertIfAbsent(original)
+            assertTrue(dao.queueIfAvailable(original.pending("waiting")))
+            assertEquals(0, dao.cancelQueued(day, "old", 11L))
+            assertEquals(1, dao.cancelQueued(day, "waiting", 12L))
+            assertEquals(0, dao.markProcessing(day, "waiting", 13L))
+            assertEquals(original.structuredJson, dao.findEntity(day)?.structuredJson)
+            assertEquals("CANCELLED", dao.findEntity(day)?.failureCode)
+            assertNull(dao.findPrevious(day))
+            assertTrue(dao.queueIfAvailable(original.pending("retry")))
+            assertEquals(0, dao.cancelQueued(day, "waiting", 14L))
+            assertEquals(1, dao.markProcessing(day, "retry", 15L))
+            assertEquals(0, dao.cancelQueued(day, "retry", 16L))
+            assertEquals("PROCESSING", dao.findEntity(day)?.status)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun onlyTheActiveRequestCanChangeTheReviewOrReplaceThePreviousVersion() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder<PerContextDatabase>(context)

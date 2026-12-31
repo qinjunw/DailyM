@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextFailureCode
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
 import com.percontext.app.domain.dailycontext.DailyContextRevision
 import com.percontext.app.domain.dailycontext.DailyContextScope
@@ -123,6 +124,7 @@ fun ReviewRoute(
         onNextMonth = viewModel::nextMonth,
         onSelectDay = viewModel::selectDay,
         onRequestDailyContext = { viewModel.requestDailyContext(state) },
+        onCancelWaiting = { viewModel.cancelWaiting(state.selectedContext) },
         recordingActions = recordingActions,
         onOpenRecorder = onOpenRecorder,
         onOpenSettings = onOpenSettings,
@@ -172,6 +174,7 @@ internal fun ReviewScreen(
     onOpenSettings: () -> Unit,
     recordingActions: DayRecordingActions = DayRecordingActions(),
     onOpenRecorder: () -> Unit = {},
+    onCancelWaiting: () -> Unit = {},
     regenerationConfirmation: ConfirmationRequired? = null,
     onConfirmRegeneration: (DailyContextScope) -> Unit = {},
     onDismissRegenerationConfirmation: () -> Unit = {},
@@ -210,6 +213,7 @@ internal fun ReviewScreen(
                         onOpenRecordings = { recordingsOpen = true },
                         onOpenContext = { contextOpen = true },
                         onRequestDailyContext = onRequestDailyContext,
+                        onCancelWaiting = onCancelWaiting,
                     )
                 }
             }
@@ -411,6 +415,7 @@ private fun SelectedDaySection(
     onOpenRecordings: () -> Unit,
     onOpenContext: () -> Unit,
     onRequestDailyContext: () -> Unit,
+    onCancelWaiting: () -> Unit,
 ) {
     val context = state.selectedContext
     val count = state.selectedRecordings.size
@@ -463,7 +468,8 @@ private fun SelectedDaySection(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = when {
-                        available > 0 && state.providerName != null -> "$count 段录音 · 生成时发送 $available 条转写"
+                        available > 0 && state.providerName != null && context?.status?.isActive != true ->
+                            "$count 段录音 · 生成时发送 $available 条转写"
                         available > 0 -> "$count 段录音 · $available 条转写可用"
                         count > 0 -> "$count 段录音 · 暂无可用转写"
                         else -> "0 段录音"
@@ -493,9 +499,9 @@ private fun SelectedDaySection(
                     onOpen = onOpenContext,
                     onRefresh = onAction,
                     nextStep = nextStep,
+                    onCancelWaiting = onCancelWaiting,
                 )
-                context?.status == DailyContextStatus.QUEUED ||
-                    context?.status == DailyContextStatus.PROCESSING -> GeneratingContent(context)
+                context?.status?.isActive == true -> GenerationProgress(context, onCancelWaiting)
                 onAction == null -> Text("这一天没有录音", color = MutedColor)
                 else -> GenerateContent(
                     context = context,
@@ -508,16 +514,24 @@ private fun SelectedDaySection(
 }
 
 @Composable
-private fun GeneratingContent(context: DailyContext) {
+internal fun GenerationProgress(context: DailyContext, onCancelWaiting: () -> Unit) {
+    val waiting = context.status == DailyContextStatus.QUEUED
     Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+        if (!waiting) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
         Text(
-            text = if (context.status == DailyContextStatus.QUEUED) "等待生成…" else "生成中…",
+            text = when {
+                waiting -> "等待发送"
+                context.content != null -> "正在刷新…"
+                else -> "生成中…"
+            },
             color = MutedColor,
         )
+        if (waiting && context.requestId != null) {
+            TextButton(onClick = onCancelWaiting) { Text("取消等待") }
+        }
     }
 }
 
@@ -528,7 +542,8 @@ private fun GenerateContent(
     onAction: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        val failed = context?.status == DailyContextStatus.FAILED
+        val cancelled = context?.failureCode == DailyContextFailureCode.CANCELLED
+        val failed = context?.status == DailyContextStatus.FAILED && !cancelled
         if (failed) {
             Text(
                 text = context?.failureCode?.confirmationMessage() ?: "生成失败",
