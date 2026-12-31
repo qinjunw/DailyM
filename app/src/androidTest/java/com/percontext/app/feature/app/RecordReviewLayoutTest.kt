@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -457,23 +458,8 @@ class RecordReviewLayoutTest {
 
     private fun showApp(width: Int, height: Int, fontScale: Float, withContext: Boolean, today: Int = 31) {
         this.fontScale = fontScale
-        lateinit var record: RecordViewModel
-        lateinit var review: ReviewViewModel
-        lateinit var settings: SettingsViewModel
-        lateinit var appearance: AppearanceViewModel
-        composeRule.runOnUiThread {
-            fixture = LayoutFixture(withContext)
-            record = RecordViewModel(fixture, fixture)
-            review = ReviewViewModel(fixture, ReviewTimeProvider {
-                ReviewTimeSnapshot(localDayRange("2026-08-$today", "Asia/Hong_Kong").startMillis + 43_200_000L, "Asia/Hong_Kong")
-            })
-            settings = SettingsViewModel(fixture)
-            appearance = AppearanceViewModel(fixture)
-            viewModels.put("record", record)
-            viewModels.put("review", review)
-            viewModels.put("settings", settings)
-            viewModels.put("appearance", appearance)
-        }
+        fixture = LayoutFixture(withContext)
+        val appContent = composeRule.runOnUiThread { fixture.appContent(viewModels, today) }
         composeRule.setContent {
             val screenDensity = LocalDensity.current
             density = screenDensity.density
@@ -482,7 +468,7 @@ class RecordReviewLayoutTest {
                     recordingMarkerColor = RecordColor
                     contextMarkerColor = LocalColor
                     Box(Modifier.requiredSize(width.dp, height.dp).testTag("layout_test_viewport")) {
-                        PerContextApp(record, review, settings, appearance, fixture::startRecording)
+                        appContent()
                     }
                 }
             }
@@ -634,10 +620,24 @@ class RecordReviewLayoutTest {
     }
 }
 
-internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, PlaybackController,
+internal class LayoutFixture(withContext: Boolean, recordCount: Int = 12) : RecordingFeatureGateway, PlaybackController,
     ReviewFeatureGateway, ProviderSettingsGateway, AppearanceSettingsRepository {
+    fun appContent(viewModels: ViewModelStore, today: Int = 31): @Composable () -> Unit {
+        val record = RecordViewModel(this, this)
+        val review = ReviewViewModel(this, ReviewTimeProvider {
+            ReviewTimeSnapshot(localDayRange("2026-08-$today", "Asia/Hong_Kong").startMillis + 43_200_000L, "Asia/Hong_Kong")
+        })
+        val settings = SettingsViewModel(this)
+        val appearance = AppearanceViewModel(this)
+        viewModels.put("record", record)
+        viewModels.put("review", review)
+        viewModels.put("settings", settings)
+        viewModels.put("appearance", appearance)
+        return { PerContextApp(record, review, settings, appearance, ::startRecording) }
+    }
+
     private val epoch = localDayRange("2026-08-31", "Asia/Hong_Kong").startMillis + 43_200_000L
-    private val records = MutableStateFlow((1..12).map { i ->
+    private val records = MutableStateFlow((1..recordCount).map { i ->
         VoiceRecord("layout_$i", epoch + i * 60_000L, 60_000L, "/synthetic/layout_$i.m4a", "AAC-LC/M4A",
             RecordStatus.RECORDED, TranscriptStatus.SUCCEEDED)
     })
