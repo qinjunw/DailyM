@@ -214,7 +214,6 @@ val sherpaOnnxCoordinate =
 val sherpaOnnxSha256 = "aa5505c0ec4f8bdaee5f214a64ba3012be64f2aecc022e82a64f33392b8dd245"
 val senseVoicePackDirectory =
     "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
-val generatedSenseVoiceAssets = layout.buildDirectory.dir("generated/sensevoice-assets/main")
 val releaseSigningFile = rootProject.file("signing.local.properties")
 val releaseSigningProperties = Properties().apply {
     if (releaseSigningFile.isFile) releaseSigningFile.inputStream().use(::load)
@@ -249,9 +248,6 @@ android {
 
     sourceSets.getByName("androidTest").assets.directories.add(
         "$projectDir/schemas",
-    )
-    sourceSets.getByName("main").assets.directories.add(
-        generatedSenseVoiceAssets.get().asFile.absolutePath,
     )
 
     compileOptions {
@@ -338,22 +334,28 @@ val verifySherpaOnnxRuntime by tasks.registering(VerifySha256Task::class) {
     expectedSha256.set(sherpaOnnxSha256)
 }
 
-val prepareBundledSenseVoiceAssets by tasks.registering(PrepareSenseVoiceAssetsTask::class) {
-    group = "build"
-    description = "Validates and prepares the pinned SenseVoice model APK assets."
-    val configuredSource = providers.gradleProperty("percontext.sensevoiceModelDir").orNull
-    sourceDirectory.set(
-        if (configuredSource.isNullOrBlank()) {
-            rootProject.file("local-models/models/$senseVoicePackDirectory")
-        } else {
-            rootProject.file(configuredSource)
-        },
+androidComponents.onVariants { variant ->
+    val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    tasks.matching { it.name == "merge${variantName}AndroidTestAssets" }.configureEach {
+        dependsOn("ksp${variantName}Kotlin")
+    }
+    val prepareAssets = tasks.register<PrepareSenseVoiceAssetsTask>(
+        "prepare${variantName}SenseVoiceAssets",
+    ) {
+        group = "build"
+        description = "Verifies the offline model and notices before packaging ${variant.name}."
+        val source = providers.gradleProperty("percontext.sensevoiceModelDir").orNull
+        sourceDirectory.set(
+            rootProject.file(source?.takeIf { it.isNotBlank() } ?: "local-models/models/$senseVoicePackDirectory"),
+        )
+        legalDirectory.set(layout.projectDirectory.dir("src/main/sensevoice-legal"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(
+        prepareAssets,
+        PrepareSenseVoiceAssetsTask::generatedAssetsDirectory,
     )
-    legalDirectory.set(layout.projectDirectory.dir("src/main/sensevoice-legal"))
-    generatedAssetsDirectory.set(generatedSenseVoiceAssets)
 }
 
 tasks.named("preBuild") {
     dependsOn(verifySherpaOnnxRuntime)
-    dependsOn(prepareBundledSenseVoiceAssets)
 }
