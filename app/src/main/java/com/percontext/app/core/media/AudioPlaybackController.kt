@@ -39,16 +39,19 @@ interface PlaybackController {
     fun release()
 }
 
-class AudioPlaybackController(context: Context) : PlaybackController {
+class AudioPlaybackController internal constructor(createPlayer: () -> Player) : PlaybackController {
+    constructor(context: Context) : this({ ExoPlayer.Builder(context.applicationContext).build() })
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val player = ExoPlayer.Builder(context.applicationContext).build()
+    private val playerHandle = lazy { createPlayer().also(::observePlayer) }
+    private val player: Player by playerHandle
     private val mutableState = MutableStateFlow(PlaybackState())
     private var progressJob: Job? = null
     private var selectedDurationMillis: Long = 0L
 
     override val state: StateFlow<PlaybackState> = mutableState.asStateFlow()
 
-    init {
+    private fun observePlayer(player: Player) {
         player.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -75,6 +78,7 @@ class AudioPlaybackController(context: Context) : PlaybackController {
     }
 
     override fun toggle(record: VoiceRecord) {
+        if (!scope.isActive) return
         val current = mutableState.value
         if (current.recordId != record.id || current.error != null) {
             selectedDurationMillis = record.durationMillis
@@ -114,7 +118,7 @@ class AudioPlaybackController(context: Context) : PlaybackController {
 
     override fun release() {
         progressJob?.cancel()
-        player.release()
+        if (playerHandle.isInitialized()) player.release()
         scope.cancel()
     }
 

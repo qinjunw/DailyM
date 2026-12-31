@@ -45,10 +45,10 @@ class MainActivity : ComponentActivity() {
     private val recordViewModel: RecordViewModel by viewModels {
         RecordViewModelFactory(application)
     }
-    private val reviewViewModel: ReviewViewModel by viewModels {
+    private val reviewViewModel = viewModels<ReviewViewModel> {
         ReviewViewModelFactory(application)
     }
-    private val settingsViewModel: SettingsViewModel by viewModels {
+    private val settingsViewModel = viewModels<SettingsViewModel> {
         SettingsViewModelFactory(application)
     }
     private val appearanceViewModel: AppearanceViewModel by viewModels {

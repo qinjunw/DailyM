@@ -37,8 +37,8 @@ import com.percontext.app.ui.theme.PerContextTheme
 @Composable
 fun PerContextApp(
     recordViewModel: RecordViewModel,
-    reviewViewModel: ReviewViewModel,
-    settingsViewModel: SettingsViewModel,
+    reviewViewModel: Lazy<ReviewViewModel>,
+    settingsViewModel: Lazy<SettingsViewModel>,
     appearanceViewModel: AppearanceViewModel,
     onStartRecording: () -> Unit,
 ) {
@@ -48,7 +48,7 @@ fun PerContextApp(
 
     fun closeSettings() {
         performSettingsClose(
-            onScreenClosed = settingsViewModel::onScreenClosed,
+            onScreenClosed = settingsViewModel.value::onScreenClosed,
             closeScreen = { settingsOpen = false },
         )
     }
@@ -69,7 +69,7 @@ fun PerContextApp(
         Box(modifier = Modifier.padding(contentPadding)) {
             when {
                 settingsOpen -> SettingsRoute(
-                    viewModel = settingsViewModel,
+                    viewModel = settingsViewModel.value,
                     appearanceViewModel = appearanceViewModel,
                     onBack = { closeSettings() },
                 )
@@ -82,7 +82,7 @@ fun PerContextApp(
                         )
                     } else {
                         ReviewRoute(
-                            viewModel = reviewViewModel,
+                            viewModel = reviewViewModel.value,
                             recordViewModel = recordViewModel,
                             onOpenRecorder = { selectedTab = AppTab.RECORD },
                             onOpenSettings = { settingsOpen = true },

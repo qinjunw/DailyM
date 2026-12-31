@@ -173,6 +173,25 @@ class RecordReviewLayoutTest {
     }
 
     @Test
+    fun recordingOnlyOpensTheOtherPagesWhenRequested() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        composeRule.onNodeWithContentDescription("开始录音").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertFalse(fixture.review.isInitialized())
+            assertFalse(fixture.preferences.isInitialized())
+        }
+        selectTab("回顾")
+        composeRule.onNodeWithTag("selected_day_recordings").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertTrue(fixture.review.isInitialized())
+            assertFalse(fixture.preferences.isInitialized())
+        }
+        composeRule.onNodeWithContentDescription("打开设置").performClick()
+        composeRule.onNodeWithText("外观").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(fixture.preferences.isInitialized()) }
+    }
+
+    @Test
     fun reviewActionsUseTheSamePlayerAndQueueAndKeepTheDayAfterSetup() {
         showApp(width = 360, height = 672, fontScale = 1f, withContext = false, today = 27)
         composeRule.runOnIdle {
@@ -622,18 +641,24 @@ class RecordReviewLayoutTest {
 
 internal class LayoutFixture(withContext: Boolean, recordCount: Int = 12) : RecordingFeatureGateway, PlaybackController,
     ReviewFeatureGateway, ProviderSettingsGateway, AppearanceSettingsRepository {
+    lateinit var review: Lazy<ReviewViewModel>
+        private set
+    lateinit var preferences: Lazy<SettingsViewModel>
+        private set
+
     fun appContent(viewModels: ViewModelStore, today: Int = 31): @Composable () -> Unit {
         val record = RecordViewModel(this, this)
-        val review = ReviewViewModel(this, ReviewTimeProvider {
-            ReviewTimeSnapshot(localDayRange("2026-08-$today", "Asia/Hong_Kong").startMillis + 43_200_000L, "Asia/Hong_Kong")
-        })
-        val settings = SettingsViewModel(this)
+        review = lazy {
+            ReviewViewModel(this, ReviewTimeProvider {
+                val start = localDayRange("2026-08-$today", "Asia/Hong_Kong").startMillis
+                ReviewTimeSnapshot(start + 43_200_000L, "Asia/Hong_Kong")
+            }).also { viewModels.put("review", it) }
+        }
+        preferences = lazy { SettingsViewModel(this).also { viewModels.put("settings", it) } }
         val appearance = AppearanceViewModel(this)
         viewModels.put("record", record)
-        viewModels.put("review", review)
-        viewModels.put("settings", settings)
         viewModels.put("appearance", appearance)
-        return { PerContextApp(record, review, settings, appearance, ::startRecording) }
+        return { PerContextApp(record, review, preferences, appearance, ::startRecording) }
     }
 
     private val epoch = localDayRange("2026-08-31", "Asia/Hong_Kong").startMillis + 43_200_000L

@@ -2,6 +2,7 @@ package com.percontext.app.core.media
 
 import android.content.Context
 import androidx.core.net.toUri
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.percontext.app.domain.model.RecordStatus
@@ -26,12 +27,20 @@ class AudioPlaybackControllerTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val source = File(context.cacheDir, "loading.m4a")
         val recording = VoiceRecord("a", 0L, 1_000L, source.toUri().toString(), "AAC-LC/M4A", RecordStatus.RECORDED)
-        val player = AudioPlaybackController(context)
+        var instances = 0
+        val player = AudioPlaybackController {
+            instances++
+            ExoPlayer.Builder(context).build()
+        }
         try {
+            assertEquals(0, instances)
             player.toggle(recording)
             assertTrue(player.state.value.isPlaying)
             player.toggle(recording)
             assertFalse(player.state.value.isPlaying)
+            player.toggle(recording.copy(id = "b"))
+            assertEquals("b", player.state.value.recordId)
+            assertEquals(1, instances)
         } finally {
             player.release()
         }
