@@ -1,6 +1,15 @@
 package com.percontext.app.feature.record
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,11 +33,16 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.PendingSave
+import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
+import com.percontext.app.feature.app.LayoutFixture
 import com.percontext.app.ui.theme.PerContextTheme
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -95,8 +109,71 @@ class RecordScreenTest {
         }
 
         composeRule.onNodeWithText("还没有记录").assertDoesNotExist()
-        composeRule.onNodeWithText("重试保存").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("系统可能清理未发布的录音", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("重试保存").performScrollTo().assertIsDisplayed().performClick()
         composeRule.runOnIdle { assertTrue(retried == "record_1") }
+    }
+
+    @Test
+    fun pickerCancellationDoesNothingAndCopyUsesTheSelectedIdEvenIfTheListChanges() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val registry = object : ActivityResultRegistry(), ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry get() = this
+            var request = 0
+            lateinit var intent: Intent
+
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                request = requestCode
+                intent = contract.createIntent(context, input)
+            }
+        }
+        val original = PendingSave("record_1", "content://media/1", 1L, 1_500L)
+        val fixture = LayoutFixture(withContext = false).apply { pendingSaves.value = listOf(original) }
+        val copies = mutableListOf<Pair<String, String>>()
+        val gateway = object : RecordingFeatureGateway by fixture {
+            override suspend fun saveRecordingCopy(recordId: String, destination: String): Boolean {
+                copies += recordId to destination
+                return true
+            }
+        }
+        val store = ViewModelStore()
+        try {
+            val viewModel = RecordViewModel(gateway, fixture)
+            composeRule.runOnUiThread { store.put("record", viewModel) }
+            composeRule.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                    PerContextTheme { RecordRoute(viewModel, onStartRecording = {}) }
+                }
+            }
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodesWithText("另存一份").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("另存一份").performScrollTo().performClick()
+            composeRule.runOnIdle {
+                assertEquals(Intent.ACTION_CREATE_DOCUMENT, registry.intent.action)
+                assertEquals("audio/mp4", registry.intent.type)
+                assertTrue(registry.intent.getStringExtra(Intent.EXTRA_TITLE)?.endsWith(".m4a") == true)
+                registry.dispatchResult(registry.request, Activity.RESULT_CANCELED, null)
+            }
+            composeRule.onNodeWithText("另存一份").performClick()
+            composeRule.runOnIdle {
+                assertTrue(copies.isEmpty())
+                fixture.pendingSaves.value = listOf(original.copy(recordId = "record_2"), original)
+            }
+            val destination = "content://documents/copy.m4a"
+            composeRule.runOnIdle {
+                val result = Intent().setData(Uri.parse(destination))
+                registry.dispatchResult(registry.request, Activity.RESULT_OK, result)
+            }
+            composeRule.runOnIdle { assertEquals(listOf("record_1" to destination), copies) }
+        } finally {
+            composeRule.runOnUiThread { store.clear() }
+        }
     }
 
     @Test

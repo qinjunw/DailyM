@@ -200,6 +200,27 @@ class RecordReviewLayoutTest {
     }
 
     @Test
+    fun pendingSaveOnlyReturnsToTheTopWhenANewRecordingNeedsAttention() {
+        showApp(width = 392, height = 800, fontScale = 1f, withContext = false)
+        val first = PendingSave("record_pending", "content://media/1", 1L, 1_500L)
+        composeRule.runOnIdle { fixture.pendingSaves.value = listOf(first) }
+        composeRule.onNodeWithText("另存一份").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("recent_records_list")
+            .performScrollToNode(hasTestTag("recording_card_layout_8"))
+        val before = bounds("recording_card_layout_8")
+        selectTab("回顾")
+        selectTab("记录")
+        assertRect(before, bounds("recording_card_layout_8"))
+        composeRule.onNodeWithContentDescription("打开设置").performClick()
+        androidx.test.espresso.Espresso.pressBack()
+        assertRect(before, bounds("recording_card_layout_8"))
+        composeRule.runOnIdle {
+            fixture.pendingSaves.value = listOf(PendingSave("record_new", "content://media/2", 2L, 2_000L), first)
+        }
+        composeRule.onNodeWithText("最近记录").assertIsDisplayed()
+    }
+
+    @Test
     fun standardScreenPreservesCrossPageAnchorsAndBothScrolledLists() {
         showApp(width = 392, height = 800, fontScale = 1f, withContext = true)
         val original = anchors()
@@ -606,6 +627,7 @@ internal class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pl
     override val recordingSession = MutableStateFlow<RecordingSession>(RecordingSession.Idle)
     override val pendingSaves = MutableStateFlow(emptyList<PendingSave>())
     override suspend fun retryRecordingSave(recordId: String) = false
+    override suspend fun saveRecordingCopy(recordId: String, destination: String) = false
     override val recordingInputLevel = MutableStateFlow(0f)
     override val state = MutableStateFlow(PlaybackState())
     val dailyContexts = MutableStateFlow(if (withContext) listOf(DailyContext(

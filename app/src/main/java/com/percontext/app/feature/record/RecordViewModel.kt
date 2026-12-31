@@ -103,6 +103,31 @@ class RecordViewModel(
         }
     }
 
+    internal fun copyPickerFailed() {
+        mutableMessages.tryEmit("无法打开文件选择器，请重试")
+    }
+
+    internal fun saveRecordingCopy(recordId: String?, destination: String?) {
+        if (destination == null) return
+        if (recordId == null) {
+            mutableMessages.tryEmit("请重新选择要另存的录音")
+            return
+        }
+        viewModelScope.launch {
+            val copied = try {
+                gateway.saveRecordingCopy(recordId, destination)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            mutableMessages.emit(
+                if (copied) "已另存 M4A 副本，原录音仍待保存"
+                else "另存失败，请检查原录音和保存位置后重试",
+            )
+        }
+    }
+
     fun microphonePermissionDenied() {
         mutableMessages.tryEmit("需要麦克风权限才能开始记录")
     }

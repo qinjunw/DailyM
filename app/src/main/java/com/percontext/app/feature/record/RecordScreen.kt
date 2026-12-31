@@ -1,5 +1,7 @@
 package com.percontext.app.feature.record
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +59,11 @@ fun RecordRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDelete by remember { mutableStateOf<VoiceRecord?>(null) }
+    var copyId by rememberSaveable { mutableStateOf<String?>(null) }
+    val copyPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/mp4")) { uri ->
+        viewModel.saveRecordingCopy(copyId, uri?.toString())
+        copyId = null
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect(snackbarHostState::showSnackbar)
@@ -67,6 +75,17 @@ fun RecordRoute(
         onStartRecording = onStartRecording,
         onStopRecording = viewModel::stopRecording,
         onRetrySave = viewModel::retryRecordingSave,
+        onSaveCopy = { recordId ->
+            if (copyId == null) {
+                copyId = recordId
+                try {
+                    copyPicker.launch("DailyM录音.m4a")
+                } catch (_: Exception) {
+                    copyId = null
+                    viewModel.copyPickerFailed()
+                }
+            }
+        },
         onTogglePlayback = viewModel::togglePlayback,
         onSeekPlayback = viewModel::seekPlayback,
         onRequestTranscription = viewModel::requestTranscription,
@@ -105,6 +124,7 @@ fun RecordScreen(
     loadTranscript: suspend (String) -> String? = { null },
     onOpenSettings: () -> Unit = {},
     onRetrySave: (String) -> Unit = {},
+    onSaveCopy: (String) -> Unit = {},
     onCancelTranscription: (String) -> Unit = {},
 ) {
     val recordsListState = rememberLazyListState()
@@ -117,8 +137,15 @@ fun RecordScreen(
     var previousRecordCount by remember { mutableIntStateOf(state.totalCount) }
     var openedTranscript by remember { mutableStateOf<VoiceRecord?>(null) }
 
-    LaunchedEffect(state.pendingSaves.firstOrNull()?.recordId) {
-        if (state.pendingSaves.isNotEmpty()) recordsListState.scrollToItem(0)
+    val firstPendingId = state.pendingSaves.firstOrNull()?.recordId
+    var previousPendingId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(firstPendingId) {
+        if (firstPendingId != null && firstPendingId != previousPendingId &&
+            (previousPendingId == null || state.pendingSaves.any { it.recordId == previousPendingId })
+        ) {
+            recordsListState.scrollToItem(0)
+        }
+        previousPendingId = firstPendingId
     }
 
     LaunchedEffect(firstRecordId, state.totalCount) {
@@ -175,23 +202,28 @@ fun RecordScreen(
                     }
                 }
                 items(state.pendingSaves, key = { "pending_${it.recordId}" }) { save ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            "录音待保存 · ${formatDuration(save.durationMillis)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkColor,
+                        )
+                        Text(
+                            formatRecordDate(save.startedAtMillis),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalColor,
+                        )
+                        if (save.audioLocation.startsWith("content://")) {
                             Text(
-                                "录音待保存 · ${formatDuration(save.durationMillis)}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkColor,
-                            )
-                            Text(
-                                formatRecordDate(save.startedAtMillis),
+                                "系统可能清理未发布的录音，请尽快重试或另存。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = LocalColor,
                             )
                         }
-                        TextButton(onClick = { onRetrySave(save.recordId) }) { Text("重试保存") }
+                        Row {
+                            TextButton(onClick = { onRetrySave(save.recordId) }) { Text("重试保存") }
+                            TextButton(onClick = { onSaveCopy(save.recordId) }) { Text("另存一份") }
+                        }
                     }
                 }
                 if (state.records.isEmpty() && state.pendingSaves.isEmpty()) {

@@ -138,6 +138,35 @@ class RecordViewModelTest {
     }
 
     @Test
+    fun `cancelled picker does nothing and a successful copy reports the original is still pending`() = runTest {
+        val events = mutableListOf<String>()
+        val gateway = FakeRecordingFeatureGateway(events = events)
+        val viewModel = RecordViewModel(gateway, FakePlaybackController())
+        val message = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.messages.first()
+        }
+        viewModel.saveRecordingCopy("record_1", null)
+        viewModel.saveRecordingCopy("record_2", "content://documents/2")
+        assertEquals(listOf("copy:record_2:content://documents/2"), events)
+        assertEquals("已另存 M4A 副本，原录音仍待保存", message.await())
+        assertTrue(gateway.retryRequests.isEmpty())
+    }
+
+    @Test
+    fun `write permission failure reports copy failure`() = runTest {
+        val gateway = object : RecordingFeatureGateway by FakeRecordingFeatureGateway() {
+            override suspend fun saveRecordingCopy(recordId: String, destination: String): Boolean =
+                throw SecurityException("write permission revoked")
+        }
+        val viewModel = RecordViewModel(gateway, FakePlaybackController())
+        val message = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.messages.first()
+        }
+        viewModel.saveRecordingCopy("record_1", "content://documents/1")
+        assertTrue(message.await().contains("另存失败"))
+    }
+
+    @Test
     fun `recording input level is exposed to the record screen state`() = runTest {
         val gateway = FakeRecordingFeatureGateway()
         val viewModel = RecordViewModel(gateway, FakePlaybackController())
@@ -186,6 +215,11 @@ private class FakeRecordingFeatureGateway(
     override suspend fun retryRecordingSave(recordId: String): Boolean {
         retryRequests += recordId
         return false
+    }
+
+    override suspend fun saveRecordingCopy(recordId: String, destination: String): Boolean {
+        events += "copy:$recordId:$destination"
+        return true
     }
 
     override suspend fun isTranscriptionAvailable(): Boolean = transcriptionAvailable

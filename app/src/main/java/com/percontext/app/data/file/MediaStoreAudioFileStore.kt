@@ -12,6 +12,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
 import com.percontext.app.BuildConfig
 import java.io.FileDescriptor
+import java.io.FileInputStream
 
 @RequiresApi(Build.VERSION_CODES.Q)
 class MediaStoreAudioFileStore(
@@ -49,13 +50,21 @@ class MediaStoreAudioFileStore(
     }
 
     override fun publishOwnedRecording(recordId: String, audioLocation: String): Boolean {
-        val owned = lookupOwnedRecording(audioLocation) as? OwnedRecordingLookup.Owned
-            ?: return false
-        if (owned.recordId != recordId || owned.owner != BuildConfig.APPLICATION_ID) return false
+        val owned = ownedRecording(recordId, audioLocation) ?: return false
         if ((directSize(owned.uri) ?: 0L) <= 0L) return false
         if (owned.isPending) resolver.publishRecording(owned.uri)
         return true
     }
+
+    override fun openOwnedRecording(recordId: String, audioLocation: String): FileInputStream? {
+        val owned = ownedRecording(recordId, audioLocation) ?: return null
+        val descriptor = resolver.openFileDescriptor(owned.uri, "r") ?: return null
+        return ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+    }
+
+    private fun ownedRecording(recordId: String, audioLocation: String): OwnedRecordingLookup.Owned? =
+        (lookupOwnedRecording(audioLocation) as? OwnedRecordingLookup.Owned)
+            ?.takeIf { it.recordId == recordId && it.owner == BuildConfig.APPLICATION_ID }
 
     override fun deleteOwnedFile(audioLocation: String): Boolean =
         when (val lookup = lookupOwnedRecording(audioLocation)) {

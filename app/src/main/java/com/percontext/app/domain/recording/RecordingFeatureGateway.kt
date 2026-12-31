@@ -24,6 +24,8 @@ interface RecordingFeatureGateway {
 
     suspend fun retryRecordingSave(recordId: String): Boolean
 
+    suspend fun saveRecordingCopy(recordId: String, destination: String): Boolean
+
     suspend fun isTranscriptionAvailable(): Boolean
 
     suspend fun requestTranscription(recordId: String): Boolean

@@ -25,12 +25,19 @@ class FileAudioFileStore(
         return FilePendingAudioRecording(recordId, file, descriptor)
     }
 
-    override fun publishOwnedRecording(recordId: String, audioLocation: String): Boolean {
-        if (!recordId.startsWith(RECORD_ID_PREFIX) || !recordId.matches(SAFE_RECORD_ID)) return false
-        val file = ownedFile(audioLocation) ?: return false
-        return file.name == "$recordId.m4a" &&
-            audioLocation == File(recordingsDirectory, file.name).absolutePath &&
-            file.isFile && file.length() > 0L
+    override fun publishOwnedRecording(recordId: String, audioLocation: String): Boolean =
+        ownedRecording(recordId, audioLocation) != null
+
+    override fun openOwnedRecording(recordId: String, audioLocation: String) =
+        ownedRecording(recordId, audioLocation)?.inputStream()
+
+    private fun ownedRecording(recordId: String, audioLocation: String): File? {
+        if (!recordId.startsWith(RECORD_ID_PREFIX) || !recordId.matches(SAFE_RECORD_ID)) return null
+        return ownedFile(audioLocation)?.takeIf { file ->
+            file.name == "$recordId.m4a" &&
+                audioLocation == File(recordingsDirectory, file.name).absolutePath &&
+                file.isFile && file.length() > 0L
+        }
     }
 
     override fun deleteOwnedFile(audioLocation: String): Boolean {

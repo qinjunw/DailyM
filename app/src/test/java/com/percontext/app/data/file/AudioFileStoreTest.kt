@@ -39,13 +39,18 @@ class AudioFileStoreTest {
         val outside = temporaryFolder.newFile("record_123.m4a").apply { writeBytes(bytes) }
 
         assertFalse(store.publishOwnedRecording("record_123", file.absolutePath))
+        assertNull(store.openOwnedRecording("record_123", file.absolutePath))
         assertFalse(file.exists())
         file.createNewFile()
+        assertNull(store.openOwnedRecording("record_123", file.absolutePath))
         assertFalse(store.publishOwnedRecording("record_123", file.absolutePath))
         file.writeBytes(bytes)
         assertFalse(store.publishOwnedRecording("record_123", outside.absolutePath))
         assertFalse(store.publishOwnedRecording("record_other", file.absolutePath))
         assertFalse(store.publishOwnedRecording("../record_123", file.absolutePath))
+        assertNull(store.openOwnedRecording("record_123", outside.absolutePath))
+        assertNull(store.openOwnedRecording("record_other", file.absolutePath))
+        assertArrayEquals(bytes, store.openOwnedRecording("record_123", file.absolutePath)!!.use { it.readBytes() })
         assertTrue(store.publishOwnedRecording("record_123", file.absolutePath))
         assertTrue(store.publishOwnedRecording("record_123", file.absolutePath))
         assertThrows(IllegalStateException::class.java) { store.createPendingRecording("record_123") }

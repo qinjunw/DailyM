@@ -6,6 +6,7 @@ import com.percontext.app.core.media.AndroidPcmAudioDecoder
 import com.percontext.app.data.db.PerContextDatabase
 import com.percontext.app.data.file.PendingRecordingSaves
 import com.percontext.app.data.file.createAudioFileStore
+import com.percontext.app.data.file.openRecordingCopy
 import com.percontext.app.data.file.pendingRecordingDataStore
 import com.percontext.app.data.llm.OpenAiCompatibleLlmProvider
 import com.percontext.app.data.llm.createLlmHttpClient
@@ -55,6 +56,7 @@ class AppContainer(
 ) : RecordingFeatureGateway, ReviewFeatureGateway, ProviderSettingsGateway {
     val recordingSessionStore = RecordingSessionStore()
     val audioFileStore = createAudioFileStore(context)
+    private val resolver = context.applicationContext.contentResolver
     override val recordingSession = recordingSessionStore.session
     override val recordingInputLevel = recordingSessionStore.inputLevel
 
@@ -152,6 +154,9 @@ class AppContainer(
     override suspend fun retryRecordingSave(recordId: String): Boolean =
         recordingWriter.retry(recordId)
 
+    override suspend fun saveRecordingCopy(recordId: String, destination: String): Boolean =
+        recordingWriter.saveCopy(recordId, destination, resolver::openRecordingCopy)
+
     override suspend fun isTranscriptionAvailable(): Boolean = withContext(Dispatchers.IO) {
         senseVoiceModelStore.isReady()
     }
@@ -163,7 +168,7 @@ class AppContainer(
         requestTranscriptionUseCase.cancel(recordId)
 
     override suspend fun deleteRecording(recordId: String): RecordingDeletion =
-        deleteRecordingUseCase(recordId)
+        recordingWriter.delete(recordId, deleteRecordingUseCase::invoke)
 
     override suspend fun previousDailyContext(dayKey: String) =
         dailyContextRepository.findPrevious(dayKey)
