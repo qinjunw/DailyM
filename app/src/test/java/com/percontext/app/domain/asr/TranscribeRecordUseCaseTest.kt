@@ -9,8 +9,6 @@ import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -123,7 +121,6 @@ private fun transcriptResult() = TranscriptResult(
 private class FakeVoiceRecordRepository(
     private val record: VoiceRecord?,
 ) : VoiceRecordRepository {
-    override val records: Flow<List<VoiceRecord>> = emptyFlow()
 
     override suspend fun add(record: VoiceRecord) = Unit
 

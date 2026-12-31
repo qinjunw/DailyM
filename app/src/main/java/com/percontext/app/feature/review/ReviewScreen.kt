@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -44,10 +44,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextStatus
+import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.ui.component.CalendarDayLayout
 import com.percontext.app.ui.component.DailyPageScaffold
 import com.percontext.app.ui.component.DailyPanelMetrics
@@ -55,8 +56,8 @@ import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
 import com.percontext.app.ui.theme.LocalColor
 import com.percontext.app.ui.theme.MutedColor
-import com.percontext.app.ui.theme.RecordColor
 import com.percontext.app.ui.theme.PerContextTheme
+import com.percontext.app.ui.theme.RecordColor
 
 @Composable
 fun ReviewRoute(
@@ -286,7 +287,7 @@ private fun CalendarDay(
                         .size(CalendarDayLayout.markerSize)
                         .testTag("review_day_marker_${day.cell.dayKey}")
                         .then(
-                            if (selected && (day.context?.content != null || day.recordingCount > 0)) {
+                            if (selected && (day.hasContext || day.recordingCount > 0)) {
                                 Modifier.border(1.dp, PerContextTheme.colors.hero, CircleShape)
                             } else {
                                 Modifier
@@ -294,7 +295,7 @@ private fun CalendarDay(
                         )
                         .background(
                             color = when {
-                                day.context?.content != null -> LocalColor
+                                day.hasContext -> LocalColor
                                 day.recordingCount > 0 -> RecordColor
                                 else -> Color.Transparent
                             },
@@ -320,7 +321,7 @@ private fun CalendarLegend(color: Color, label: String) {
 @Composable
 private fun SelectedDaySection(
     dayKey: String,
-    recordings: List<ReviewRecordingSummary>,
+    recordings: List<RecordingSummary>,
     transcriptCount: Int,
     context: DailyContext?,
     onOpenRecordings: () -> Unit,

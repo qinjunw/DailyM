@@ -20,18 +20,17 @@ import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
 import com.percontext.app.domain.asr.RequestTranscriptionUseCase
 import com.percontext.app.domain.asr.SingleSessionAsrProvider
 import com.percontext.app.domain.asr.TranscribeRecordUseCase
+import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.DeleteRecordingUseCase
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.repository.TranscriptRepository
 import com.percontext.app.feature.review.ReviewFeatureGateway
-import com.percontext.app.feature.review.ReviewRecordingSummary
 import com.percontext.app.feature.settings.ProviderSettingsGateway
 import com.percontext.app.service.dailycontext.WorkManagerDailyContextScheduler
 import com.percontext.app.service.asr.WorkManagerTranscriptionScheduler
 import com.percontext.app.service.recording.RecordingServiceController
 import com.percontext.app.service.recording.RecordingSessionStore
-import kotlinx.coroutines.flow.map
 
 class PerContextApplication : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
@@ -50,7 +49,12 @@ class AppContainer(
         recordDao = database.recordDao(),
         audioFileStore = audioFileStore,
     )
-    override val records = voiceRecordRepository.records
+    override fun recentRecordings(limit: Int) = voiceRecordRepository.observeRecent(limit)
+
+    override suspend fun audioSize(record: VoiceRecord) = voiceRecordRepository.audioSize(record)
+
+    override suspend fun transcriptText(recordId: String) = voiceRecordRepository.transcriptText(recordId)
+
     internal val transcriptRepository: TranscriptRepository =
         RoomTranscriptRepository(database.transcriptDao())
     private val senseVoiceModelStore by lazy { SenseVoiceModelStore.create(context) }
@@ -101,18 +105,14 @@ class AppContainer(
         scheduler = dailyContextScheduler,
     )
 
-    override val dailyContexts = dailyContextRepository.contexts
-    override val transcribedRecords = dailyContextSourceRepository.transcribedRecords
-    override val recordingSummaries = voiceRecordRepository.records.map { records ->
-        records.map { record ->
-            ReviewRecordingSummary(
-                recordId = record.id,
-                recordedAtMillis = record.createdAtMillis,
-                durationMillis = record.durationMillis,
-                transcriptStatus = record.transcriptStatus,
-            )
-        }
-    }
+    override fun dailyContext(dayKey: String) = dailyContextRepository.observeDay(dayKey)
+
+    override fun contextDays(firstDay: String, endExclusive: String) =
+        dailyContextRepository.observeDays(firstDay, endExclusive)
+
+    override fun recordingsByDay(startMillis: Long, endExclusiveMillis: Long, zoneId: String) =
+        voiceRecordRepository.recordingsByDay(startMillis, endExclusiveMillis, zoneId)
+
     override val providerPresets = LlmProviderPresets.all
     override val providerSettings = llmSettingsRepository.settings
 

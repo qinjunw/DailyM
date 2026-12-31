@@ -330,7 +330,6 @@ private class FakeDailyContextRepository(
         }
     var savedSources: List<DailyContextSource> = emptyList()
 
-    override val contexts: Flow<List<DailyContext>> = state
 
     override suspend fun find(dayKey: String): DailyContext? = value?.takeIf { it.dayKey == dayKey }
 
@@ -392,10 +391,6 @@ private class FakeDailyContextRepository(
 private class FakeSourceRepository(
     var sources: List<DailyContextSource>,
 ) : DailyContextSourceRepository {
-    override val transcribedRecords: Flow<List<TranscribedRecordStamp>> = MutableStateFlow(
-        sources.map { TranscribedRecordStamp(it.recordId, it.recordedAtMillis) },
-    )
-
     override suspend fun findBetween(
         startMillis: Long,
         endExclusiveMillis: Long,

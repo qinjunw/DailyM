@@ -8,8 +8,6 @@ import java.io.FileDescriptor
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -158,7 +156,6 @@ private class WriterVoiceRecordRepository(
     private val addFailure: Throwable? = null,
     private val onAdd: () -> Unit = {},
 ) : VoiceRecordRepository {
-    override val records: Flow<List<VoiceRecord>> = MutableStateFlow(emptyList())
     val added = mutableListOf<VoiceRecord>()
 
     override suspend fun add(record: VoiceRecord) {

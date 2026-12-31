@@ -5,8 +5,6 @@ import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.repository.VoiceRecordRepository
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,7 +50,6 @@ private class DeletionVoiceRecordRepository(
     private val events: MutableList<String> = mutableListOf(),
 ) : VoiceRecordRepository {
     private val ids = initialIds.toMutableSet()
-    override val records: Flow<List<VoiceRecord>> = emptyFlow()
 
     fun contains(id: String): Boolean = id in ids
 

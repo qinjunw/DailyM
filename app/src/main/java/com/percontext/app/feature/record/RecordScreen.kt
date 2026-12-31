@@ -57,6 +57,9 @@ fun RecordRoute(
         onSeekPlayback = viewModel::seekPlayback,
         onRequestTranscription = viewModel::requestTranscription,
         onRequestDelete = { pendingDelete = it },
+        onLoadMore = viewModel::loadMore,
+        loadAudioSize = viewModel::audioSize,
+        loadTranscript = viewModel::transcriptText,
         onOpenSettings = onOpenSettings,
     )
 
@@ -82,22 +85,25 @@ fun RecordScreen(
     onSeekPlayback: (String, Float) -> Unit,
     onRequestTranscription: (VoiceRecord) -> Unit,
     onRequestDelete: (VoiceRecord) -> Unit,
+    onLoadMore: () -> Unit = {},
+    loadAudioSize: suspend (VoiceRecord) -> Long? = { null },
+    loadTranscript: suspend (String) -> String? = { null },
     onOpenSettings: () -> Unit = {},
 ) {
     val recordsListState = rememberLazyListState()
     val firstRecordId = state.records.firstOrNull()?.id
     var previousFirstRecordId by remember { mutableStateOf(firstRecordId) }
-    var previousRecordCount by remember { mutableIntStateOf(state.records.size) }
+    var previousRecordCount by remember { mutableIntStateOf(state.totalCount) }
     var openedTranscript by remember { mutableStateOf<VoiceRecord?>(null) }
 
-    LaunchedEffect(firstRecordId, state.records.size) {
+    LaunchedEffect(firstRecordId, state.totalCount) {
         val newRecordInserted = previousFirstRecordId != null &&
             firstRecordId != previousFirstRecordId &&
-            state.records.size > previousRecordCount
+            state.totalCount > previousRecordCount
         if (newRecordInserted) recordsListState.scrollToItem(0)
 
         previousFirstRecordId = firstRecordId
-        previousRecordCount = state.records.size
+        previousRecordCount = state.totalCount
     }
 
     DailyPageScaffold(
@@ -135,7 +141,7 @@ fun RecordScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "${state.records.size} 条",
+                            text = "${state.totalCount} 条",
                             color = LocalColor,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
@@ -149,12 +155,19 @@ fun RecordScreen(
                         RecordingCard(
                             record = record,
                             playback = state.playback,
+                            loadAudioSize = loadAudioSize,
                             onTogglePlayback = { onTogglePlayback(record) },
                             onSeekPlayback = { onSeekPlayback(record.id, it) },
                             onRequestTranscription = { onRequestTranscription(record) },
                             onRequestDelete = { onRequestDelete(record) },
                             onOpenTranscript = { openedTranscript = record },
                         )
+                    }
+                    if (state.records.size < state.totalCount) {
+                        item(key = "more_records") {
+                            LaunchedEffect(state.records.size) { onLoadMore() }
+                            Text("正在加载更早的记录…", color = LocalColor)
+                        }
                     }
                 }
             }
@@ -163,7 +176,9 @@ fun RecordScreen(
 
     openedTranscript?.let { record ->
         TranscriptDialog(
-            record = record,
+            recordId = record.id,
+            createdAtMillis = record.createdAtMillis,
+            loadTranscript = loadTranscript,
             onDismiss = { openedTranscript = null },
         )
     }
@@ -183,7 +198,6 @@ private fun RecordScreenPreview() {
                         audioLocation = "/recordings/record_preview.m4a",
                         audioCodec = "AAC-LC/M4A",
                         status = RecordStatus.RECORDED,
-                        fileSizeBytes = 1_024_000L,
                     ),
                 ),
             ),

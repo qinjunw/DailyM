@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -48,29 +48,34 @@ import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.DailyContextStatus
-import com.percontext.app.domain.dailycontext.TranscribedRecordStamp
+import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.llm.LlmProviderPresets
 import com.percontext.app.domain.llm.LlmSettings
 import com.percontext.app.domain.model.RecordStatus
+import com.percontext.app.domain.model.RecordingSummary
+import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import com.percontext.app.feature.record.RecordViewModel
 import com.percontext.app.feature.review.ReviewFeatureGateway
-import com.percontext.app.feature.review.ReviewRecordingSummary
 import com.percontext.app.feature.review.ReviewTimeProvider
 import com.percontext.app.feature.review.ReviewTimeSnapshot
 import com.percontext.app.feature.review.ReviewViewModel
 import com.percontext.app.feature.settings.AppearanceViewModel
 import com.percontext.app.feature.settings.ProviderSettingsGateway
 import com.percontext.app.feature.settings.SettingsViewModel
-import com.percontext.app.ui.theme.PerContextTheme
 import com.percontext.app.ui.theme.LocalColor
+import com.percontext.app.ui.theme.PerContextTheme
 import com.percontext.app.ui.theme.RecordColor
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -79,9 +84,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 
 class RecordReviewLayoutTest {
     @get:Rule
@@ -496,14 +498,14 @@ class RecordReviewLayoutTest {
 private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, PlaybackController,
     ReviewFeatureGateway, ProviderSettingsGateway, AppearanceSettingsRepository {
     private val epoch = localDayRange("2026-08-31", "Asia/Hong_Kong").startMillis + 43_200_000L
-    override val records = MutableStateFlow((1..12).map { i ->
+    private val records = MutableStateFlow((1..12).map { i ->
         VoiceRecord("layout_$i", epoch + i * 60_000L, 60_000L, "/synthetic/layout_$i.m4a", "AAC-LC/M4A",
-            RecordStatus.RECORDED, 1024L, TranscriptStatus.SUCCEEDED, "合成转写内容 $i")
+            RecordStatus.RECORDED, TranscriptStatus.SUCCEEDED)
     })
     override val recordingSession = MutableStateFlow<RecordingSession>(RecordingSession.Idle)
     override val recordingInputLevel = MutableStateFlow(0f)
     override val state = MutableStateFlow(PlaybackState())
-    override val dailyContexts = MutableStateFlow(if (withContext) listOf(DailyContext(
+    val dailyContexts = MutableStateFlow(if (withContext) listOf(DailyContext(
         dayKey = "2026-08-31", zoneId = "Asia/Hong_Kong",
         content = DailyContextContent("合成回顾", "用于验证详情区域滚动和切页后状态保留的合成摘要。".repeat(15),
             List(4) { "合成主题 $it" }, emptyList(), emptyList(), emptyList(), emptyList()),
@@ -511,10 +513,20 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
         status = DailyContextStatus.SUCCEEDED, inputFingerprint = "synthetic", sourceCount = 12,
         generatedAtMillis = epoch, updatedAtMillis = epoch,
     )) else emptyList())
-    override val transcribedRecords = MutableStateFlow(records.value.map { TranscribedRecordStamp(it.id, it.createdAtMillis) })
-    override val recordingSummaries = MutableStateFlow(records.value.map {
-        ReviewRecordingSummary(it.id, it.createdAtMillis, it.durationMillis, it.transcriptStatus)
-    })
+    override fun recentRecordings(limit: Int) = records.map { RecordingWindow(it.take(limit), it.size) }
+    override suspend fun audioSize(record: VoiceRecord) = 1024L
+    override suspend fun transcriptText(recordId: String) = "合成转写内容 $recordId"
+    override fun dailyContext(dayKey: String) = dailyContexts.map { list -> list.find { it.dayKey == dayKey } }
+    override fun contextDays(firstDay: String, endExclusive: String) = dailyContexts.map { list ->
+        list.map { it.dayKey }.filter { it >= firstDay && it < endExclusive }
+    }
+    override fun recordingsByDay(startMillis: Long, endExclusiveMillis: Long, zoneId: String) =
+        records.map { list ->
+            list.filter { it.createdAtMillis in startMillis until endExclusiveMillis }.groupBy(
+                { dayKeyAt(it.createdAtMillis, zoneId) },
+                { RecordingSummary(it.id, it.createdAtMillis, it.durationMillis, it.transcriptStatus) },
+            )
+        }
     override val providerPresets = LlmProviderPresets.all
     override val providerSettings = MutableStateFlow(LlmSettings())
     override val settings = MutableStateFlow(AppearanceSettings())

@@ -72,8 +72,3 @@ data class DailyTranscriptRow(
     val recordedAtMillis: Long,
     val text: String,
 )
-
-data class TranscribedRecordStampRow(
-    val recordId: String,
-    val recordedAtMillis: Long,
-)

@@ -7,9 +7,19 @@ data class VoiceRecord(
     val audioLocation: String,
     val audioCodec: String,
     val status: RecordStatus,
-    val fileSizeBytes: Long? = null,
     val transcriptStatus: TranscriptStatus = TranscriptStatus.NOT_REQUESTED,
-    val transcriptText: String? = null,
+)
+
+data class RecordingSummary(
+    val recordId: String,
+    val recordedAtMillis: Long,
+    val durationMillis: Long,
+    val transcriptStatus: TranscriptStatus,
+)
+
+data class RecordingWindow(
+    val records: List<VoiceRecord>,
+    val totalCount: Int,
 )
 
 enum class RecordStatus {

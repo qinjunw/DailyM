@@ -8,34 +8,32 @@ import androidx.room3.Transaction
 import androidx.room3.Update
 import kotlinx.coroutines.flow.Flow
 
+private const val CONTEXT_BY_DAY = """
+    SELECT daily_contexts.*, COUNT(daily_context_sources.recordId) AS sourceCount
+    FROM daily_contexts
+    LEFT JOIN daily_context_sources ON daily_context_sources.dayKey = daily_contexts.dayKey
+    WHERE daily_contexts.dayKey = :dayKey
+    GROUP BY daily_contexts.dayKey
+"""
+
 @Dao
 interface DailyContextDao {
     @Query(
         """
-        SELECT daily_contexts.*, COUNT(daily_context_sources.recordId) AS sourceCount
-        FROM daily_contexts
-        LEFT JOIN daily_context_sources
-          ON daily_context_sources.dayKey = daily_contexts.dayKey
-        GROUP BY daily_contexts.dayKey
-        ORDER BY daily_contexts.dayKey DESC
+        SELECT dayKey FROM daily_contexts
+        WHERE dayKey >= :firstDay AND dayKey < :endExclusive AND structuredJson IS NOT NULL
+        ORDER BY dayKey
         """,
     )
-    fun observeAll(): Flow<List<DailyContextRow>>
+    fun observeDays(firstDay: String, endExclusive: String): Flow<List<String>>
+
+    @Query(CONTEXT_BY_DAY)
+    fun observeDay(dayKey: String): Flow<DailyContextRow?>
 
     @Query("SELECT * FROM daily_contexts WHERE dayKey = :dayKey LIMIT 1")
     suspend fun findEntity(dayKey: String): DailyContextEntity?
 
-    @Query(
-        """
-        SELECT daily_contexts.*, COUNT(daily_context_sources.recordId) AS sourceCount
-        FROM daily_contexts
-        LEFT JOIN daily_context_sources
-          ON daily_context_sources.dayKey = daily_contexts.dayKey
-        WHERE daily_contexts.dayKey = :dayKey
-        GROUP BY daily_contexts.dayKey
-        LIMIT 1
-        """,
-    )
+    @Query(CONTEXT_BY_DAY)
     suspend fun find(dayKey: String): DailyContextRow?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -72,16 +70,6 @@ interface DailyContextDao {
 interface DailyContextSourceDao {
     @Query(
         """
-        SELECT records.id AS recordId, records.createdAtMillis AS recordedAtMillis
-        FROM records
-        INNER JOIN transcripts ON transcripts.recordId = records.id
-        ORDER BY records.createdAtMillis
-        """,
-    )
-    fun observeTranscribedRecords(): Flow<List<TranscribedRecordStampRow>>
-
-    @Query(
-        """
         SELECT
           records.id AS recordId,
           transcripts.id AS transcriptId,
@@ -91,7 +79,8 @@ interface DailyContextSourceDao {
         INNER JOIN transcripts ON transcripts.recordId = records.id
         WHERE records.createdAtMillis >= :startMillis
           AND records.createdAtMillis < :endExclusiveMillis
-        ORDER BY records.createdAtMillis
+          AND records.transcriptStatus = 'SUCCEEDED'
+        ORDER BY records.createdAtMillis, records.id
         """,
     )
     suspend fun findBetween(

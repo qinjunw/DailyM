@@ -1,10 +1,6 @@
 package com.percontext.app.domain.dailycontext
 
-import kotlinx.coroutines.flow.Flow
-
 interface DailyContextRepository {
-    val contexts: Flow<List<DailyContext>>
-
     suspend fun find(dayKey: String): DailyContext?
 
     suspend fun markQueued(dayKey: String, zoneId: String, updatedAtMillis: Long)
@@ -27,8 +23,6 @@ interface DailyContextRepository {
 }
 
 interface DailyContextSourceRepository {
-    val transcribedRecords: Flow<List<TranscribedRecordStamp>>
-
     suspend fun findBetween(startMillis: Long, endExclusiveMillis: Long): List<DailyContextSource>
 }
 

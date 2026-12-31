@@ -221,8 +221,9 @@ class RecordScreenTest {
             PerContextTheme {
                 RecordScreen(
                     state = RecordUiState(
-                        records = listOf(record(1).copy(fileSizeBytes = 1_536L)),
+                        records = listOf(record(1)),
                     ),
+                    loadAudioSize = { 1_536L },
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},
@@ -274,10 +275,10 @@ class RecordScreenTest {
                         records = listOf(
                             record(1).copy(
                                 transcriptStatus = TranscriptStatus.SUCCEEDED,
-                                transcriptText = transcript,
                             ),
                         ),
                     ),
+                    loadTranscript = { transcript },
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},
@@ -314,10 +315,10 @@ class RecordScreenTest {
                         records = listOf(
                             record(1).copy(
                                 transcriptStatus = TranscriptStatus.SUCCEEDED,
-                                transcriptText = transcript,
                             ),
                         ),
                     ),
+                    loadTranscript = { transcript },
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},
@@ -350,10 +351,10 @@ class RecordScreenTest {
                         records = listOf(
                             record(1).copy(
                                 transcriptStatus = TranscriptStatus.SUCCEEDED,
-                                transcriptText = longTranscript,
                             ),
                         ),
                     ),
+                    loadTranscript = { longTranscript },
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},
@@ -381,10 +382,10 @@ class RecordScreenTest {
                         records = listOf(
                             record(1).copy(
                                 transcriptStatus = TranscriptStatus.SUCCEEDED,
-                                transcriptText = "已完成的转写。",
                             ),
                         ),
                     ),
+                    loadTranscript = { "已完成的转写。" },
                     snackbarHostState = SnackbarHostState(),
                     onStartRecording = {},
                     onStopRecording = {},

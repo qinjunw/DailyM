@@ -30,7 +30,7 @@ class SenseVoiceAsrProviderTest {
         require(modelStore.isReady()) {
             "SenseVoice model pack is not installed in the app models directory"
         }
-        val record = application.container.records.first().firstOrNull()
+        val record = application.container.recentRecordings(1).first().records.firstOrNull()
         requireNotNull(record) {
             "Record at least one audio item before running the manual SenseVoice test"
         }

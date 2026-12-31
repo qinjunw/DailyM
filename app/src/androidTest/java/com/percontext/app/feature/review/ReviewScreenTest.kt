@@ -36,6 +36,7 @@ import com.percontext.app.domain.appearance.AppTheme
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextStatus
+import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.ui.theme.PerContextTheme
 import java.util.Calendar
@@ -53,13 +54,13 @@ class ReviewScreenTest {
     @Test
     fun selectedDayOpensReadOnlyRecordingStatuses() {
         val recordings = listOf(
-            ReviewRecordingSummary(
+            RecordingSummary(
                 recordId = "record_2",
                 recordedAtMillis = 1_777_777_002_000L,
                 durationMillis = 120_000L,
                 transcriptStatus = TranscriptStatus.NOT_REQUESTED,
             ),
-            ReviewRecordingSummary(
+            RecordingSummary(
                 recordId = "record_1",
                 recordedAtMillis = 1_777_777_001_000L,
                 durationMillis = 60_000L,
@@ -205,7 +206,7 @@ class ReviewScreenTest {
                 ReviewScreen(
                     state = reviewState(
                         listOf(
-                            ReviewRecordingSummary(
+                            RecordingSummary(
                                 recordId = "record_1",
                                 recordedAtMillis = 1_777_777_001_000L,
                                 durationMillis = 60_000L,
@@ -284,7 +285,7 @@ class ReviewScreenTest {
         composeRule.runOnIdle { assertTrue(confirmed) }
     }
 
-    private fun reviewState(recordings: List<ReviewRecordingSummary>): ReviewUiState {
+    private fun reviewState(recordings: List<RecordingSummary>): ReviewUiState {
         val month = CalendarMonth(2026, Calendar.AUGUST)
         return ReviewUiState(
             month = month,
@@ -292,7 +293,7 @@ class ReviewScreenTest {
                 ReviewCalendarDay(
                     cell = cell,
                     recordingCount = if (cell.day == 27) recordings.size else 0,
-                    context = null,
+                    hasContext = false,
                 )
             },
             selectedDayKey = "2026-08-27",

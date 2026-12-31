@@ -9,19 +9,25 @@ import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+private const val PAGE_SIZE = 30
 
 data class RecordUiState(
     val records: List<VoiceRecord> = emptyList(),
     val recordingSession: RecordingSession = RecordingSession.Idle,
     val recordingInputLevel: Float = 0f,
     val playback: PlaybackState = PlaybackState(),
+    val totalCount: Int = records.size,
 )
 
 class RecordViewModel(
@@ -30,19 +36,43 @@ class RecordViewModel(
 ) : ViewModel() {
     private val mutableMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
+    private val limit = MutableStateFlow(PAGE_SIZE)
     val messages: Flow<String> = mutableMessages
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<RecordUiState> = combine(
-        gateway.records,
+        limit.flatMapLatest(gateway::recentRecordings),
         gateway.recordingSession,
         gateway.recordingInputLevel,
         playbackController.state,
-    ) { records, session, inputLevel, playback ->
-        RecordUiState(records, session, inputLevel, playback)
+    ) { window, session, inputLevel, playback ->
+        RecordUiState(
+            records = window.records,
+            recordingSession = session,
+            recordingInputLevel = inputLevel,
+            playback = playback,
+            totalCount = window.totalCount,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = RecordUiState(),
     )
+
+    fun loadMore() {
+        val state = uiState.value
+        if (state.records.size < state.totalCount) limit.value = state.records.size + PAGE_SIZE
+    }
+
+    suspend fun audioSize(record: VoiceRecord): Long? = gateway.audioSize(record)
+
+    suspend fun transcriptText(recordId: String): String? = try {
+        gateway.transcriptText(recordId)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 
     fun startRecording() {
         runCatching { gateway.startRecording() }

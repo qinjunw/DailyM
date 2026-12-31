@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.percontext.app.core.util.formatDuration
+import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
@@ -50,7 +51,7 @@ import java.util.TimeZone
 @Composable
 internal fun DayRecordingListDialog(
     dayKey: String,
-    recordings: List<ReviewRecordingSummary>,
+    recordings: List<RecordingSummary>,
     zoneId: String,
     onDismiss: () -> Unit,
 ) {
@@ -132,7 +133,7 @@ internal fun DayRecordingListDialog(
                                 .weight(1f)
                                 .testTag("day_recordings_list"),
                         ) {
-                            items(recordings, key = ReviewRecordingSummary::recordId) { recording ->
+                            items(recordings, key = RecordingSummary::recordId) { recording ->
                                 DayRecordingRow(recording, zoneId)
                                 HorizontalDivider(color = HairlineColor)
                             }
@@ -145,7 +146,7 @@ internal fun DayRecordingListDialog(
 }
 
 @Composable
-private fun DayRecordingRow(recording: ReviewRecordingSummary, zoneId: String) {
+private fun DayRecordingRow(recording: RecordingSummary, zoneId: String) {
     val (statusLabel, statusColor) = when (recording.transcriptStatus) {
         TranscriptStatus.SUCCEEDED -> "已转写" to LocalColor
         TranscriptStatus.QUEUED,

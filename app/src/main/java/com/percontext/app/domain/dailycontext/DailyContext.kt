@@ -34,11 +34,6 @@ data class DailyContextSource(
     val position: Int = 0,
 )
 
-data class TranscribedRecordStamp(
-    val recordId: String,
-    val recordedAtMillis: Long,
-)
-
 enum class DailyContextStatus {
     QUEUED,
     PROCESSING,

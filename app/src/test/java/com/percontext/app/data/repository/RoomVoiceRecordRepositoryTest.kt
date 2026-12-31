@@ -3,10 +3,12 @@ package com.percontext.app.data.repository
 import com.percontext.app.data.db.RecordDao
 import com.percontext.app.data.db.RecordEntity
 import com.percontext.app.data.db.RecordListRow
+import com.percontext.app.data.db.RecordSummaryRow
+import com.percontext.app.data.file.AudioFileStore
 import com.percontext.app.data.file.FileAudioFileStore
-import java.io.File
 import com.percontext.app.domain.model.RecordStatus
 import com.percontext.app.domain.model.TranscriptStatus
+import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -43,7 +45,7 @@ class RoomVoiceRecordRepositoryTest {
             audioFileStore = FileAudioFileStore(temporaryFolder.newFolder("recordings")),
         )
 
-        val record = repository.records.first().single()
+        val record = repository.observeRecent(30).first().records.single()
 
         assertEquals("record_1", record.id)
         assertEquals(RecordStatus.RECORDED, record.status)
@@ -102,7 +104,7 @@ class RoomVoiceRecordRepositoryTest {
     }
 
     @Test
-    fun `maps owned audio file size into the domain record`() = runTest {
+    fun `reads the size of an owned recording on demand`() = runTest {
         val recordingsDirectory = temporaryFolder.newFolder("recordings")
         val fileStore = FileAudioFileStore(recordingsDirectory)
         val pending = fileStore.createPendingRecording("record_1")
@@ -113,7 +115,38 @@ class RoomVoiceRecordRepositoryTest {
             audioFileStore = fileStore,
         )
 
-        assertEquals(4L, repository.records.first().single().fileSizeBytes)
+        assertEquals(4L, repository.audioSize(requireNotNull(repository.findById("record_1"))))
+    }
+
+    @Test
+    fun `browsing a year of history does not inspect audio files`() = runTest {
+        val dayMillis = 86_400_000L
+        val rows = List(3_650) { index ->
+            entity("file_$index").copy(id = "record_$index", createdAtMillis = index / 10 * dayMillis)
+        }
+        val dao = FakeRecordDao(*rows.toTypedArray())
+        var sizeQueries = 0
+        val store = object : AudioFileStore by FileAudioFileStore(temporaryFolder.newFolder()) {
+            override fun sizeOfOwnedFile(audioLocation: String): Long {
+                sizeQueries++
+                return 1024L
+            }
+        }
+        val repository = RoomVoiceRecordRepository(dao, store)
+
+        val recent = repository.observeRecent(30).first()
+        val january = repository.recordingsByDay(0L, 31 * dayMillis, "UTC").first()
+        assertEquals(3_650, recent.totalCount)
+        assertEquals(30, recent.records.size)
+        assertEquals(31, january.size)
+        assertEquals(310, january.values.sumOf { it.size })
+        assertEquals(0, sizeQueries)
+        assertEquals(0, dao.transcriptQueries)
+
+        assertEquals(1024L, repository.audioSize(recent.records.first()))
+        assertEquals(1, sizeQueries)
+        assertEquals("转写", repository.transcriptText(recent.records.first().id))
+        assertEquals(1, dao.transcriptQueries)
     }
 
     private fun entity(audioLocation: String) = RecordEntity(
@@ -134,10 +167,15 @@ private class FakeRecordDao(
     private val state = MutableStateFlow(initial.toList())
     var deleteFailure: Throwable? = null
 
-    override fun observeAll(): Flow<List<RecordEntity>> = state
+    var transcriptQueries = 0
 
-    override fun observeAllWithTranscripts(): Flow<List<RecordListRow>> = state.map { records ->
-        records.map { record -> RecordListRow(record = record, transcriptText = null) }
+    override fun observeRecent(limit: Int): Flow<List<RecordListRow>> = state.map { rows ->
+        rows.sortedByDescending { it.createdAtMillis }.take(limit).map { RecordListRow(it, rows.size) }
+    }
+
+    override fun observeSummaries(startMillis: Long, endExclusiveMillis: Long) = state.map { rows ->
+        rows.filter { it.createdAtMillis in startMillis until endExclusiveMillis }
+            .map { RecordSummaryRow(it.id, it.createdAtMillis, it.durationMillis, it.transcriptStatus) }
     }
 
     override suspend fun insert(record: RecordEntity) {
@@ -146,8 +184,10 @@ private class FakeRecordDao(
 
     override suspend fun findById(id: String): RecordEntity? = state.value.firstOrNull { it.id == id }
 
-    override suspend fun findWithTranscriptById(id: String): RecordListRow? =
-        findById(id)?.let { record -> RecordListRow(record = record, transcriptText = null) }
+    override suspend fun transcriptText(id: String): String? {
+        transcriptQueries++
+        return findById(id)?.let { "转写" }
+    }
 
     override suspend fun deleteById(id: String): Int {
         deleteFailure?.let { throw it }

@@ -13,9 +13,9 @@ import com.percontext.app.domain.dailycontext.DailyContextResponseParser
 import com.percontext.app.domain.dailycontext.DailyContextSource
 import com.percontext.app.domain.dailycontext.DailyContextSourceRepository
 import com.percontext.app.domain.dailycontext.DailyContextStatus
-import com.percontext.app.domain.dailycontext.TranscribedRecordStamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -23,9 +23,13 @@ class RoomDailyContextRepository(
     private val dao: DailyContextDao,
     private val parser: DailyContextResponseParser = DailyContextResponseParser(),
 ) : DailyContextRepository {
-    override val contexts: Flow<List<DailyContext>> = dao.observeAll()
-        .map { rows -> rows.map(::toDomain) }
-        .flowOn(Dispatchers.IO)
+    fun observeDays(firstDay: String, endExclusive: String): Flow<List<String>> =
+        dao.observeDays(firstDay, endExclusive)
+
+    fun observeDay(dayKey: String): Flow<DailyContext?> = dao.observeDay(dayKey)
+        .distinctUntilChanged()
+        .map { it?.let(::toDomain) }
+        .flowOn(Dispatchers.Default)
 
     override suspend fun find(dayKey: String): DailyContext? = dao.find(dayKey)?.let(::toDomain)
 
@@ -146,11 +150,6 @@ class RoomDailyContextRepository(
 class RoomDailyContextSourceRepository(
     private val dao: DailyContextSourceDao,
 ) : DailyContextSourceRepository {
-    override val transcribedRecords: Flow<List<TranscribedRecordStamp>> =
-        dao.observeTranscribedRecords()
-            .map { rows -> rows.map { TranscribedRecordStamp(it.recordId, it.recordedAtMillis) } }
-            .flowOn(Dispatchers.IO)
-
     override suspend fun findBetween(
         startMillis: Long,
         endExclusiveMillis: Long,

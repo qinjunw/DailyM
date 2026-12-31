@@ -2,7 +2,9 @@ package com.percontext.app.feature.review
 
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
-import com.percontext.app.domain.dailycontext.TranscribedRecordStamp
+import com.percontext.app.domain.dailycontext.dayKeyAt
+import com.percontext.app.domain.dailycontext.localDayRange
+import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
 import com.percontext.app.feature.record.MainDispatcherRule
 import java.util.Calendar
@@ -26,15 +28,14 @@ class ReviewViewModelTest {
     fun `calendar projects every recording and its transcript state into the selected local day`() = runTest {
         val instant = hongKongInstant(2026, Calendar.AUGUST, 27)
         val gateway = FakeReviewGateway(
-            stamps = listOf(TranscribedRecordStamp("record_1", instant)),
             recordings = listOf(
-                ReviewRecordingSummary(
+                RecordingSummary(
                     recordId = "record_1",
                     recordedAtMillis = instant,
                     durationMillis = 60_000L,
                     transcriptStatus = TranscriptStatus.SUCCEEDED,
                 ),
-                ReviewRecordingSummary(
+                RecordingSummary(
                     recordId = "record_2",
                     recordedAtMillis = instant + 1_000L,
                     durationMillis = 30_000L,
@@ -57,7 +58,7 @@ class ReviewViewModelTest {
         assertEquals(2, viewModel.uiState.value.days.single { it.cell.day == 27 }.recordingCount)
         assertEquals(
             listOf("record_2", "record_1"),
-            viewModel.uiState.value.selectedRecordings.map(ReviewRecordingSummary::recordId),
+            viewModel.uiState.value.selectedRecordings.map(RecordingSummary::recordId),
         )
         assertEquals(
             TranscriptStatus.NOT_REQUESTED,
@@ -87,7 +88,6 @@ class ReviewViewModelTest {
     fun `changed input asks for confirmation before retrying with override`() = runTest {
         val instant = hongKongInstant(2026, Calendar.AUGUST, 27)
         val gateway = FakeReviewGateway(
-            stamps = emptyList(),
             requestResults = ArrayDeque(
                 listOf(
                     DailyContextRequestResult.INPUT_CHANGED,
@@ -209,9 +209,8 @@ class ReviewViewModelTest {
             ReviewTimeSnapshot(recordedAt, "UTC"),
         )
         val gateway = FakeReviewGateway(
-            stamps = listOf(TranscribedRecordStamp("record_1", recordedAt)),
             recordings = listOf(
-                ReviewRecordingSummary(
+                RecordingSummary(
                     recordId = "record_1",
                     recordedAtMillis = recordedAt,
                     durationMillis = 30_000L,
@@ -233,8 +232,32 @@ class ReviewViewModelTest {
         assertEquals(1, viewModel.uiState.value.selectedTranscriptCount)
         assertEquals(
             listOf("record_1"),
-            viewModel.uiState.value.selectedRecordings.map(ReviewRecordingSummary::recordId),
+            viewModel.uiState.value.selectedRecordings.map(RecordingSummary::recordId),
         )
+    }
+
+    @Test
+    fun `switching days keeps the monthly query and switching months uses local midnights`() = runTest {
+        val zone = "America/New_York"
+        val gateway = FakeReviewGateway()
+        val clock = MutableReviewTimeProvider(reviewTime(2026, Calendar.MARCH, 7, 12, 0, zone))
+        val viewModel = ReviewViewModel(gateway, clock)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { }
+        }
+        viewModel.selectDay("2026-03-08")
+        viewModel.selectDay("2026-03-09")
+        assertEquals(listOf("2026-03-07", "2026-03-08", "2026-03-09"), gateway.readDays)
+        assertEquals(listOf("2026-03-01" to "2026-04-01"), gateway.readMarkers)
+        assertEquals(
+            localDayRange("2026-03-01", zone).startMillis to localDayRange("2026-04-01", zone).startMillis,
+            gateway.readMonths.single(),
+        )
+        assertEquals(true, viewModel.uiState.value.days.single { it.cell.day == 1 }.hasContext)
+        viewModel.nextMonth()
+        assertEquals(2, gateway.readMonths.size)
+        assertEquals("2026-04-01", gateway.readDays.last())
+        assertEquals("2026-04-01" to "2026-05-01", gateway.readMarkers.last())
     }
 
     private fun hongKongInstant(year: Int, month: Int, day: Int): Long =
@@ -266,13 +289,36 @@ private fun reviewTime(
 )
 
 private class FakeReviewGateway(
-    stamps: List<TranscribedRecordStamp>,
-    recordings: List<ReviewRecordingSummary> = emptyList(),
+    private val recordings: List<RecordingSummary> = emptyList(),
     private val requestResults: ArrayDeque<DailyContextRequestResult> = ArrayDeque(),
 ) : ReviewFeatureGateway {
-    override val dailyContexts: Flow<List<DailyContext>> = MutableStateFlow(emptyList())
-    override val transcribedRecords: Flow<List<TranscribedRecordStamp>> = MutableStateFlow(stamps)
-    override val recordingSummaries: Flow<List<ReviewRecordingSummary>> = MutableStateFlow(recordings)
+    val readMonths = mutableListOf<Pair<Long, Long>>()
+    val readMarkers = mutableListOf<Pair<String, String>>()
+    val readDays = mutableListOf<String>()
+
+    override fun dailyContext(dayKey: String): Flow<DailyContext?> {
+        readDays += dayKey
+        return MutableStateFlow(null)
+    }
+
+    override fun contextDays(firstDay: String, endExclusive: String): Flow<List<String>> {
+        readMarkers += firstDay to endExclusive
+        return MutableStateFlow(listOf(firstDay))
+    }
+
+    override fun recordingsByDay(
+        startMillis: Long,
+        endExclusiveMillis: Long,
+        zoneId: String,
+    ): Flow<Map<String, List<RecordingSummary>>> {
+        readMonths += startMillis to endExclusiveMillis
+        return MutableStateFlow(
+            recordings.filter { it.recordedAtMillis in startMillis until endExclusiveMillis }
+                .sortedByDescending { it.recordedAtMillis }
+                .groupBy { dayKeyAt(it.recordedAtMillis, zoneId) },
+        )
+    }
+
     val requests = mutableListOf<Triple<String, String, Boolean>>()
 
     override suspend fun requestDailyContext(

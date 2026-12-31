@@ -3,16 +3,17 @@ package com.percontext.app.feature.record
 import com.percontext.app.core.media.PlaybackController
 import com.percontext.app.core.media.PlaybackState
 import com.percontext.app.domain.model.RecordStatus
+import com.percontext.app.domain.model.RecordingWindow
 import com.percontext.app.domain.model.VoiceRecord
 import com.percontext.app.domain.recording.RecordingFeatureGateway
 import com.percontext.app.domain.recording.RecordingSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -29,6 +30,25 @@ import org.junit.runner.Description
 class RecordViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun `requesting more records extends the visible window and stops at the last record`() = runTest {
+        val gateway = FakeRecordingFeatureGateway().apply {
+            records = List(64) { record().copy(id = "r$it") }
+        }
+        val viewModel = RecordViewModel(gateway, FakePlaybackController())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { }
+        }
+        assertEquals(30, viewModel.uiState.value.records.size)
+        assertEquals(64, viewModel.uiState.value.totalCount)
+        viewModel.loadMore()
+        assertEquals(60, viewModel.uiState.value.records.size)
+        viewModel.loadMore()
+        viewModel.loadMore()
+        assertEquals(gateway.records, viewModel.uiState.value.records)
+        assertEquals(listOf(30, 60, 90), gateway.requestedLimits)
+    }
 
     @Test
     fun `unavailable transcription does not block recording controls`() = runTest {
@@ -87,8 +107,16 @@ private class FakeRecordingFeatureGateway(
     private val transcriptionAvailable: Boolean = true,
     private val events: MutableList<String> = mutableListOf(),
 ) : RecordingFeatureGateway {
-    private val mutableRecords = MutableStateFlow<List<VoiceRecord>>(emptyList())
-    override val records: Flow<List<VoiceRecord>> = mutableRecords
+    var records = emptyList<VoiceRecord>()
+    val requestedLimits = mutableListOf<Int>()
+
+    override fun recentRecordings(limit: Int): MutableStateFlow<RecordingWindow> {
+        requestedLimits += limit
+        return MutableStateFlow(RecordingWindow(records.take(limit), records.size))
+    }
+
+    override suspend fun audioSize(record: VoiceRecord): Long? = null
+    override suspend fun transcriptText(recordId: String): String? = null
     override val recordingSession: StateFlow<RecordingSession> =
         MutableStateFlow(RecordingSession.Idle)
     val inputLevel = MutableStateFlow(0f)

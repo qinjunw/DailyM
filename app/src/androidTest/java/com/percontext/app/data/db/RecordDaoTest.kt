@@ -39,9 +39,25 @@ class RecordDaoTest {
         recordDao.insert(entity(id = "older", createdAtMillis = 10L))
         recordDao.insert(entity(id = "newer", createdAtMillis = 20L))
 
-        val ids = recordDao.observeAll().first().map(RecordEntity::id)
+        val ids = recordDao.observeRecent(2).first().map { it.record.id }
 
         assertEquals(listOf("newer", "older"), ids)
+    }
+
+    @Test
+    fun timelineIsBoundedAndTheMonthlySummaryHasAnExclusiveEnd() = runTest {
+        recordDao.insert(entity("earlier", 9))
+        recordDao.insert(entity("a", 10))
+        recordDao.insert(entity("b", 10, "SUCCEEDED"))
+        recordDao.insert(entity("later", 20))
+
+        val page = recordDao.observeRecent(2).first()
+        assertEquals(listOf("later", "b"), page.map { it.record.id })
+        assertEquals(4, page.first().totalCount)
+        val summaries = recordDao.observeSummaries(10, 20).first()
+        assertEquals(listOf("b", "a"), summaries.map { it.id })
+        assertEquals("SUCCEEDED", summaries.first().transcriptStatus)
+        assertEquals(listOf("later", "b", "a", "earlier"), recordDao.observeRecent(5).first().map { it.record.id })
     }
 
     @Test
@@ -70,6 +86,7 @@ class RecordDaoTest {
             ),
         )
 
+        assertEquals("不可复活", recordDao.transcriptText("record_1"))
         assertEquals(1, recordDao.deleteById("record_1"))
 
         assertEquals(null, recordDao.findById("record_1"))

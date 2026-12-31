@@ -5,8 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
 import com.percontext.app.domain.dailycontext.dayKeyAt
+import com.percontext.app.domain.dailycontext.localDayRange
+import com.percontext.app.domain.model.RecordingSummary
+import com.percontext.app.domain.model.TranscriptStatus
 import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,13 +18,17 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class ReviewCalendarDay(
     val cell: CalendarDayCell,
     val recordingCount: Int,
-    val context: DailyContext?,
+    val hasContext: Boolean,
 )
 
 data class ReviewUiState(
@@ -28,7 +36,7 @@ data class ReviewUiState(
     val days: List<ReviewCalendarDay>,
     val selectedDayKey: String,
     val selectedTranscriptCount: Int,
-    val selectedRecordings: List<ReviewRecordingSummary>,
+    val selectedRecordings: List<RecordingSummary>,
     val selectedContext: DailyContext?,
     val todayDayKey: String,
     val zoneId: String,
@@ -77,53 +85,61 @@ class ReviewViewModel(
     val messages: Flow<String> = mutableMessages
     val regenerationConfirmationDayKey: StateFlow<String?> =
         mutableRegenerationConfirmationDayKey.asStateFlow()
-    val uiState: StateFlow<ReviewUiState> = combine(
-        gateway.dailyContexts,
-        gateway.transcribedRecords,
-        gateway.recordingSummaries,
-        calendarState,
-    ) { contexts, transcribedRecords, recordings, calendar ->
-        val contextsByDay = contexts.associateBy(DailyContext::dayKey)
-        val transcriptCounts = transcribedRecords
-            .groupingBy { dayKeyAt(it.recordedAtMillis, calendar.zoneId) }
-            .eachCount()
-        val recordingsByDay = recordings.groupBy {
-            dayKeyAt(it.recordedAtMillis, calendar.zoneId)
-        }
-        val days = calendar.month.cells().map { cell ->
-            val dayKey = cell.dayKey
-            ReviewCalendarDay(
-                cell = cell,
-                recordingCount = dayKey?.let { recordingsByDay[it]?.size }.orZero(),
-                context = dayKey?.let(contextsByDay::get),
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val uiState: StateFlow<ReviewUiState> = calendarState
+        .map { it.month to it.zoneId }
+        .distinctUntilChanged()
+        .flatMapLatest { (month, zoneId) ->
+            val first = month.firstDayKey()
+            val end = month.shifted(1).firstDayKey()
+            val recordings = gateway.recordingsByDay(
+                localDayRange(first, zoneId).startMillis,
+                localDayRange(end, zoneId).startMillis,
+                zoneId,
             )
-        }
-        ReviewUiState(
-            month = calendar.month,
-            days = days,
-            selectedDayKey = calendar.selectedDayKey,
-            selectedTranscriptCount = transcriptCounts[calendar.selectedDayKey].orZero(),
-            selectedRecordings = recordingsByDay[calendar.selectedDayKey]
-                .orEmpty()
-                .sortedByDescending(ReviewRecordingSummary::recordedAtMillis),
-            selectedContext = contextsByDay[calendar.selectedDayKey],
-            todayDayKey = calendar.todayDayKey,
-            zoneId = calendar.zoneId,
+            val cells = month.cells()
+            val overview = combine(recordings, gateway.contextDays(first, end).distinctUntilChanged()) { byDay, days ->
+                cells.map { cell ->
+                    ReviewCalendarDay(
+                        cell = cell,
+                        recordingCount = byDay[cell.dayKey].orEmpty().size,
+                        hasContext = cell.dayKey in days,
+                    )
+                } to byDay
+            }
+            val selection = calendarState
+                .filter { it.month == month && it.zoneId == zoneId }
+                .flatMapLatest { calendar ->
+                    gateway.dailyContext(calendar.selectedDayKey).map { calendar to it }
+                }
+            combine(overview, selection) { (days, byDay), (calendar, context) ->
+                val selected = byDay[calendar.selectedDayKey].orEmpty()
+                ReviewUiState(
+                    month = month,
+                    days = days,
+                    selectedDayKey = calendar.selectedDayKey,
+                    selectedTranscriptCount = selected.count { it.transcriptStatus == TranscriptStatus.SUCCEEDED },
+                    selectedRecordings = selected,
+                    selectedContext = context,
+                    todayDayKey = calendar.todayDayKey,
+                    zoneId = zoneId,
+                )
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = ReviewUiState(
+                month = calendarState.value.month,
+                days = calendarState.value.month.cells().map { ReviewCalendarDay(it, 0, false) },
+                selectedDayKey = calendarState.value.selectedDayKey,
+                selectedTranscriptCount = 0,
+                selectedRecordings = emptyList(),
+                selectedContext = null,
+                todayDayKey = calendarState.value.todayDayKey,
+                zoneId = calendarState.value.zoneId,
+            ),
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = ReviewUiState(
-            month = calendarState.value.month,
-            days = calendarState.value.month.cells().map { ReviewCalendarDay(it, 0, null) },
-            selectedDayKey = calendarState.value.selectedDayKey,
-            selectedTranscriptCount = 0,
-            selectedRecordings = emptyList(),
-            selectedContext = null,
-            todayDayKey = calendarState.value.todayDayKey,
-            zoneId = calendarState.value.zoneId,
-        ),
-    )
 
     fun onScreenResumed() {
         refreshCurrentTime(alignVisibleDay = true)
@@ -229,5 +245,3 @@ class ReviewViewModel(
 }
 
 private fun ReviewTimeSnapshot.dayKey(): String = dayKeyAt(epochMillis, zoneId)
-
-private fun Int?.orZero(): Int = this ?: 0

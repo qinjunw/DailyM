@@ -12,6 +12,7 @@ import com.percontext.app.domain.dailycontext.DailyContextStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -32,7 +33,7 @@ class RoomDailyContextRepositoryTest {
             ),
         )
 
-        val restored = repository.contexts.first().single()
+        val restored = requireNotNull(repository.observeDay("2026-08-27").first())
         assertEquals("每日回顾", restored.content?.title)
         assertEquals(2, restored.sourceCount)
         assertEquals(listOf(0, 1), dao.sources.map { it.position })
@@ -50,7 +51,7 @@ class RoomDailyContextRepositoryTest {
 
         repository.saveSuccessful(context, emptyList())
 
-        assertEquals("第一段。\n\n第二段。", repository.contexts.first().single().content?.summary)
+        assertEquals("第一段。\n\n第二段。", requireNotNull(repository.observeDay("2026-08-27").first()).content?.summary)
     }
 
     @Test
@@ -69,7 +70,7 @@ class RoomDailyContextRepositoryTest {
             updatedAtMillis = 200L,
         )
 
-        val restored = repository.contexts.first().single()
+        val restored = requireNotNull(repository.observeDay("2026-08-27").first())
         assertEquals(DailyContextStatus.FAILED, restored.status)
         assertEquals(DailyContextFailureCode.PROVIDER_ERROR, restored.failureCode)
         assertEquals("每日回顾", restored.content?.title)
@@ -93,7 +94,7 @@ class RoomDailyContextRepositoryTest {
             updatedAtMillis = 200L,
         )
 
-        val restored = repository.contexts.first().single()
+        val restored = requireNotNull(repository.observeDay("2026-08-27").first())
         assertEquals("fingerprint", restored.inputFingerprint)
         assertEquals("每日回顾", restored.content?.title)
     }
@@ -133,7 +134,13 @@ private class FakeDailyContextDao : DailyContextDao {
     private var entity: DailyContextEntity? = null
     var sources: List<DailyContextSourceEntity> = emptyList()
 
-    override fun observeAll(): Flow<List<DailyContextRow>> = state
+    override fun observeDays(firstDay: String, endExclusive: String) = state.map { rows ->
+        rows.filter { it.context.structuredJson != null }.map { it.context.dayKey }
+            .filter { it >= firstDay && it < endExclusive }
+    }
+
+    override fun observeDay(dayKey: String): Flow<DailyContextRow?> =
+        state.map { rows -> rows.singleOrNull { it.context.dayKey == dayKey } }
 
     override suspend fun findEntity(dayKey: String): DailyContextEntity? =
         entity?.takeIf { it.dayKey == dayKey }

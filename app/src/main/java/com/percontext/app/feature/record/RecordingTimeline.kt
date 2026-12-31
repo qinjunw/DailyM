@@ -37,6 +37,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -75,7 +77,11 @@ internal fun RecordingCard(
     onRequestTranscription: () -> Unit,
     onRequestDelete: () -> Unit,
     onOpenTranscript: () -> Unit,
+    loadAudioSize: suspend (VoiceRecord) -> Long?,
 ) {
+    val fileSize by produceState<Long?>(null, record.id, record.audioLocation) {
+        value = loadAudioSize(record)
+    }
     val selected = playback.recordId == record.id
     val duration = if (selected && playback.durationMillis > 0L) {
         playback.durationMillis
@@ -87,8 +93,7 @@ internal fun RecordingCard(
     } else {
         0f
     }
-    val transcriptAvailable = record.transcriptStatus == TranscriptStatus.SUCCEEDED &&
-        !record.transcriptText.isNullOrBlank()
+    val transcriptAvailable = record.transcriptStatus == TranscriptStatus.SUCCEEDED
     val transcriptionRunning = record.transcriptStatus == TranscriptStatus.QUEUED ||
         record.transcriptStatus == TranscriptStatus.PROCESSING
     val transcriptionRequestable = record.transcriptStatus == TranscriptStatus.NOT_REQUESTED ||
@@ -156,7 +161,7 @@ internal fun RecordingCard(
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = "$recordingLabel · ${formatDuration(record.durationMillis)} · " +
-                            formatFileSize(record.fileSizeBytes),
+                            formatFileSize(fileSize),
                         color = if (record.status == RecordStatus.CORRUPTED) {
                             MaterialTheme.colorScheme.error
                         } else {
@@ -269,9 +274,14 @@ private fun TranscriptionStatusMessage(
 
 @Composable
 internal fun TranscriptDialog(
-    record: VoiceRecord,
+    recordId: String,
+    createdAtMillis: Long,
+    loadTranscript: suspend (String) -> String?,
     onDismiss: () -> Unit,
 ) {
+    val transcript by produceState<String?>(null, recordId) {
+        value = loadTranscript(recordId)?.takeIf { it.isNotBlank() } ?: "无法读取转写内容，请稍后再试"
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -319,7 +329,7 @@ internal fun TranscriptDialog(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = formatRecordDate(record.createdAtMillis),
+                                text = formatRecordDate(createdAtMillis),
                                 color = MutedColor,
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -336,7 +346,7 @@ internal fun TranscriptDialog(
                     HorizontalDivider(color = HairlineColor)
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = record.transcriptText.orEmpty(),
+                        text = transcript ?: "正在读取转写…",
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)

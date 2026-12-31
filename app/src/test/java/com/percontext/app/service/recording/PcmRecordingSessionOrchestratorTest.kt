@@ -11,8 +11,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -545,7 +543,6 @@ private class FakePendingRecording(
 private class DispatcherRecordingRepository(
     private val calls: MutableCollection<String>,
 ) : VoiceRecordRepository {
-    override val records: Flow<List<VoiceRecord>> = MutableStateFlow(emptyList())
     val added = mutableListOf<VoiceRecord>()
 
     override suspend fun add(record: VoiceRecord) {
