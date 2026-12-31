@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import com.percontext.app.domain.appearance.AppTheme
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
+import com.percontext.app.domain.dailycontext.DailyContextFailureCode
+import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.domain.model.TranscriptStatus
@@ -261,8 +264,52 @@ class ReviewScreenTest {
     }
 
     @Test
+    fun changesBeforeDeliveryExplainWhyNothingWasSentAndOfferConfirmation() {
+        val original = successfulContext().copy(
+            status = DailyContextStatus.FAILED,
+            failureCode = DailyContextFailureCode.PROVIDER_CHANGED,
+        )
+        val context = mutableStateOf(original)
+        var requests = 0
+        composeRule.setContent {
+            PerContextTheme {
+                ReviewScreen(
+                    state = reviewState(emptyList()).copy(
+                        selectedContext = context.value,
+                        selectedTranscriptCount = 1,
+                    ),
+                    snackbarHostState = SnackbarHostState(),
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDay = {},
+                    onRequestDailyContext = { requests++ },
+                    onOpenSettings = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("模型服务或模型已变化，本次未发送。已保留上次回顾。")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("删除前的回顾").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重新确认发送范围").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, requests)
+            context.value = original.copy(
+                content = null,
+                structuredJson = null,
+                failureCode = DailyContextFailureCode.SOURCES_CHANGED,
+            )
+        }
+
+        composeRule.onNodeWithText("转写已变化，本次未发送。").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重新确认发送范围").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(2, requests) }
+    }
+
+    @Test
     fun changedContextInputRequiresBackupConfirmationBeforeRegeneration() {
-        var confirmed = false
+        val scope = DailyContextScope("2026-08-27", "Asia/Hong_Kong", "input", "provider")
+        var confirmed: DailyContextScope? = null
         composeRule.setContent {
             PerContextTheme {
                 ReviewScreen(
@@ -272,8 +319,10 @@ class ReviewScreenTest {
                     onNextMonth = {},
                     onSelectDay = {},
                     onRequestDailyContext = {},
-                    showRegenerationConfirmation = true,
-                    onConfirmRegeneration = { confirmed = true },
+                    regenerationConfirmation = ConfirmationRequired(
+                        scope, 2, "自定义服务", "https://example.org/v1", "test-model", true,
+                    ),
+                    onConfirmRegeneration = { confirmed = it },
                     onDismissRegenerationConfirmation = {},
                     onOpenSettings = {},
                 )
@@ -281,8 +330,11 @@ class ReviewScreenTest {
         }
 
         composeRule.onNodeWithText("重新生成回顾？").assertIsDisplayed()
+        composeRule.onNodeWithText("2 条转写", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("https://example.org/v1", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("test-model", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("确认并重新生成").performClick()
-        composeRule.runOnIdle { assertTrue(confirmed) }
+        composeRule.runOnIdle { assertTrue(confirmed == scope) }
     }
 
     private fun reviewState(recordings: List<RecordingSummary>): ReviewUiState {

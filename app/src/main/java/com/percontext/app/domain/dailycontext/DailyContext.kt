@@ -41,7 +41,17 @@ enum class DailyContextStatus {
     FAILED,
 }
 
-enum class DailyContextFailureCode {
+data class DailyContextScope(
+    val dayKey: String,
+    val zoneId: String,
+    val inputFingerprint: String,
+    val providerFingerprint: String,
+)
+
+enum class DailyContextFailureCode(val requiresConfirmation: Boolean = false) {
+    SOURCES_CHANGED(true),
+    PROVIDER_CHANGED(true),
+    UNCONFIRMED(true),
     NO_TRANSCRIPTS,
     MISSING_API_KEY,
     PROVIDER_ERROR,

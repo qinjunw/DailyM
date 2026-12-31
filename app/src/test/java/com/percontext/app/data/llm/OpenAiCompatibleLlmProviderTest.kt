@@ -1,11 +1,11 @@
 package com.percontext.app.data.llm
 
+import com.percontext.app.domain.llm.LlmConnection
 import com.percontext.app.domain.llm.LlmMessage
 import com.percontext.app.domain.llm.LlmMessageRole
 import com.percontext.app.domain.llm.LlmProviderException
 import com.percontext.app.domain.llm.LlmRequest
 import com.percontext.app.domain.llm.LlmSettings
-import com.percontext.app.domain.llm.LlmSettingsRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -13,8 +13,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.http.content.TextContent
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -27,10 +25,10 @@ import org.junit.Test
 class OpenAiCompatibleLlmProviderTest {
     @Test
     fun `custom service uses the configured endpoint model and key without vendor extensions`() = runTest {
-        val repository = object : LlmSettingsRepository by FixedSettingsRepository {
-            override suspend fun current() = LlmSettings("custom", true, "https://model.example/v1/chat/completions", "custom-model")
-            override suspend fun connection() = com.percontext.app.domain.llm.LlmConnection(current(), "local-test-key")
-        }
+        val connection = LlmConnection(
+            LlmSettings("custom", true, "https://model.example/v1/chat/completions", "custom-model"),
+            "local-test-key",
+        )
         val client = createLlmHttpClient(MockEngine { request ->
             assertEquals("https://model.example/v1/chat/completions", request.url.toString())
             assertEquals("Bearer local-test-key", request.headers[HttpHeaders.Authorization])
@@ -41,8 +39,10 @@ class OpenAiCompatibleLlmProviderTest {
             respond(SUCCESS_RESPONSE, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         })
         try {
-            val response = OpenAiCompatibleLlmProvider(client, repository).generate(
-                LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))))
+            val response = OpenAiCompatibleLlmProvider(client).generate(
+                LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))),
+                connection,
+            )
             assertEquals("custom", response.providerId)
         } finally { client.close() }
     }
@@ -57,8 +57,10 @@ class OpenAiCompatibleLlmProviderTest {
         })
         try {
             val failure = runCatching {
-                OpenAiCompatibleLlmProvider(client, FixedSettingsRepository).generate(
-                    LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))))
+                OpenAiCompatibleLlmProvider(client).generate(
+                    LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))),
+                    deepSeek,
+                )
             }.exceptionOrNull()
             assertTrue(failure is LlmProviderException)
             assertEquals(listOf("https://api.deepseek.com/chat/completions"), visited)
@@ -82,13 +84,13 @@ class OpenAiCompatibleLlmProviderTest {
         }
         val provider = OpenAiCompatibleLlmProvider(
             httpClient = HttpClient(engine),
-            settingsRepository = FixedSettingsRepository,
         )
 
         val response = provider.generate(
             LlmRequest(
                 messages = listOf(LlmMessage(LlmMessageRole.USER, "output json")),
             ),
+            deepSeek,
         )
 
         val body = Json.parseToJsonElement(observedBody).jsonObject
@@ -113,11 +115,10 @@ class OpenAiCompatibleLlmProviderTest {
                     headers = headersOf(HttpHeaders.ContentType, "application/json"),
                 )
             }),
-            settingsRepository = FixedSettingsRepository,
         )
 
         val failure = runCatching {
-            provider.generate(LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))))
+            provider.generate(LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))), deepSeek)
         }.exceptionOrNull()
 
         assertTrue(failure is LlmProviderException)
@@ -133,30 +134,18 @@ class OpenAiCompatibleLlmProviderTest {
                     headers = headersOf(HttpHeaders.ContentType, "application/json"),
                 )
             }),
-            settingsRepository = FixedSettingsRepository,
         )
 
         val failure = runCatching {
-            provider.generate(LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))))
+            provider.generate(LlmRequest(listOf(LlmMessage(LlmMessageRole.USER, "json"))), deepSeek)
         }.exceptionOrNull()
 
         assertEquals("LLM response finish_reason=length", failure?.message)
     }
 
     private companion object {
+        val deepSeek = LlmConnection(LlmSettings(hasApiKey = true), "local-test-key")
         const val SUCCESS_RESPONSE =
             """{"model":"deepseek-v4-flash","choices":[{"finish_reason":"stop","message":{"content":"{\"title\":\"当天回顾\"}"}}]}"""
     }
-}
-
-private object FixedSettingsRepository : LlmSettingsRepository {
-    override val settings: Flow<LlmSettings> = flowOf(LlmSettings(hasApiKey = true))
-
-    override suspend fun current(): LlmSettings = LlmSettings(hasApiKey = true)
-
-    override suspend fun save(providerId: String, apiKey: String?, baseUrl: String, model: String) = Unit
-
-    override suspend fun apiKey(providerId: String): String = "local-test-key"
-
-    override suspend fun clearApiKey(providerId: String) = Unit
 }

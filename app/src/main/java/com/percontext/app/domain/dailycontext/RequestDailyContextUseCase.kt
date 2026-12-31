@@ -15,7 +15,7 @@ class RequestDailyContextUseCase(
     suspend operator fun invoke(
         dayKey: String,
         zoneId: String,
-        allowChangedInput: Boolean = false,
+        confirmedScope: DailyContextScope? = null,
     ): DailyContextRequestResult {
         val current = contextRepository.find(dayKey)
         if (current?.status == DailyContextStatus.QUEUED ||
@@ -24,29 +24,41 @@ class RequestDailyContextUseCase(
             return DailyContextRequestResult.ALREADY_RUNNING
         }
 
-        val dayRange = localDayRange(dayKey, zoneId)
-        val sources = sourceRepository.findBetween(dayRange.startMillis, dayRange.endExclusiveMillis)
-            .sortedBy(DailyContextSource::recordedAtMillis)
+        val sources = sourceRepository.orderedSources(dayKey, zoneId)
+        if (sources.isEmpty()) return DailyContextRequestResult.NO_TRANSCRIPTS
+
+        val connection = settingsRepository.connection()
+        if (connection.apiKey == null) return DailyContextRequestResult.MISSING_API_KEY
+
+        val scope = DailyContextScope(
+            dayKey = dayKey,
+            zoneId = zoneId,
+            inputFingerprint = dailyContextInputFingerprint(sources),
+            providerFingerprint = connection.providerFingerprint(),
+        )
         val inputChanged = current?.content != null &&
-            current.inputFingerprint != null &&
-            current.inputFingerprint != dailyContextInputFingerprint(sources)
-        if (inputChanged && !allowChangedInput) {
-            return DailyContextRequestResult.INPUT_CHANGED
-        }
-        if (sources.isEmpty()) {
-            return DailyContextRequestResult.NO_TRANSCRIPTS
+            (current.inputFingerprint != scope.inputFingerprint || current.zoneId != zoneId)
+        if (confirmedScope != scope &&
+            (confirmedScope != null || inputChanged || current?.failureCode?.requiresConfirmation == true)
+        ) {
+            return DailyContextRequestResult.ConfirmationRequired(
+                scope = scope,
+                sourceCount = sources.size,
+                providerName = connection.preset.displayName,
+                baseUrl = connection.configuration.baseUrl,
+                model = connection.configuration.model,
+                changedAgain = confirmedScope != null,
+            )
         }
 
-        val settings = settingsRepository.current()
-        if (!settings.hasApiKey || settingsRepository.apiKey(settings.providerId).isNullOrBlank()) {
-            return DailyContextRequestResult.MISSING_API_KEY
-        }
-
-        contextRepository.markQueued(dayKey, zoneId, clock())
         return try {
-            scheduler.enqueue(dayKey, zoneId)
+            contextRepository.markQueued(dayKey, zoneId, clock())
+            scheduler.enqueue(scope)
             DailyContextRequestResult.QUEUED
-        } catch (error: Throwable) {
+        } catch (cancellation: CancellationException) {
+            contextRepository.markCancelled(scope, cancellation, clock)
+            throw cancellation
+        } catch (_: Throwable) {
             withContext(NonCancellable) {
                 contextRepository.markFailed(
                     dayKey = dayKey,
@@ -55,17 +67,24 @@ class RequestDailyContextUseCase(
                     updatedAtMillis = clock(),
                 )
             }
-            if (error is CancellationException) throw error
             DailyContextRequestResult.ENQUEUE_FAILED
         }
     }
 }
 
-enum class DailyContextRequestResult {
-    QUEUED,
-    INPUT_CHANGED,
-    NO_TRANSCRIPTS,
-    MISSING_API_KEY,
-    ALREADY_RUNNING,
-    ENQUEUE_FAILED,
+sealed interface DailyContextRequestResult {
+    data class ConfirmationRequired(
+        val scope: DailyContextScope,
+        val sourceCount: Int,
+        val providerName: String,
+        val baseUrl: String,
+        val model: String,
+        val changedAgain: Boolean,
+    ) : DailyContextRequestResult
+
+    data object QUEUED : DailyContextRequestResult
+    data object NO_TRANSCRIPTS : DailyContextRequestResult
+    data object MISSING_API_KEY : DailyContextRequestResult
+    data object ALREADY_RUNNING : DailyContextRequestResult
+    data object ENQUEUE_FAILED : DailyContextRequestResult
 }

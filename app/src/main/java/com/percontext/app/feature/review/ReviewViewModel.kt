@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
+import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.model.RecordingSummary
@@ -80,11 +82,11 @@ class ReviewViewModel(
         ),
     )
     private val mutableMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
-    private val mutableRegenerationConfirmationDayKey = MutableStateFlow<String?>(null)
+    private val mutableRegenerationConfirmation = MutableStateFlow<ConfirmationRequired?>(null)
 
     val messages: Flow<String> = mutableMessages
-    val regenerationConfirmationDayKey: StateFlow<String?> =
-        mutableRegenerationConfirmationDayKey.asStateFlow()
+    val regenerationConfirmation: StateFlow<ConfirmationRequired?> =
+        mutableRegenerationConfirmation.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<ReviewUiState> = calendarState
@@ -151,43 +153,39 @@ class ReviewViewModel(
 
     fun selectDay(dayKey: String) {
         calendarState.value = calendarState.value.copy(selectedDayKey = dayKey)
-        mutableRegenerationConfirmationDayKey.value = null
+        mutableRegenerationConfirmation.value = null
     }
 
     fun requestDailyContext() {
         val current = calendarState.value
-        enqueueDailyContext(
-            dayKey = current.selectedDayKey,
-            zoneId = current.zoneId,
-            allowChangedInput = false,
-        )
+        enqueueDailyContext(current.selectedDayKey, current.zoneId)
     }
 
-    fun confirmRegeneration() {
-        val dayKey = mutableRegenerationConfirmationDayKey.value ?: return
-        mutableRegenerationConfirmationDayKey.value = null
-        enqueueDailyContext(
-            dayKey = dayKey,
-            zoneId = calendarState.value.zoneId,
-            allowChangedInput = true,
-        )
+    fun confirmRegeneration(scope: DailyContextScope) {
+        if (mutableRegenerationConfirmation.value?.scope != scope) return
+        mutableRegenerationConfirmation.value = null
+        enqueueDailyContext(scope.dayKey, scope.zoneId, scope)
     }
 
     fun dismissRegenerationConfirmation() {
-        mutableRegenerationConfirmationDayKey.value = null
+        mutableRegenerationConfirmation.value = null
     }
 
     private fun enqueueDailyContext(
         dayKey: String,
         zoneId: String,
-        allowChangedInput: Boolean,
+        confirmedScope: DailyContextScope? = null,
     ) {
         viewModelScope.launch {
             try {
-                when (gateway.requestDailyContext(dayKey, zoneId, allowChangedInput)) {
+                when (val result = gateway.requestDailyContext(dayKey, zoneId, confirmedScope)) {
                     DailyContextRequestResult.QUEUED -> Unit
-                    DailyContextRequestResult.INPUT_CHANGED ->
-                        mutableRegenerationConfirmationDayKey.value = dayKey
+                    is ConfirmationRequired -> {
+                        val current = calendarState.value
+                        if (current.selectedDayKey == dayKey && current.zoneId == zoneId) {
+                            mutableRegenerationConfirmation.value = result
+                        }
+                    }
                     DailyContextRequestResult.NO_TRANSCRIPTS ->
                         mutableMessages.emit("这一天还没有可整理的转写")
                     DailyContextRequestResult.MISSING_API_KEY ->
@@ -218,7 +216,7 @@ class ReviewViewModel(
                 changed.firstDayKey()
             },
         )
-        mutableRegenerationConfirmationDayKey.value = null
+        mutableRegenerationConfirmation.value = null
     }
 
     private fun refreshCurrentTime(alignVisibleDay: Boolean): ReviewTimeSnapshot {
@@ -238,7 +236,7 @@ class ReviewViewModel(
                 todayDayKey = currentTodayDayKey,
                 zoneId = currentTime.zoneId,
             )
-            mutableRegenerationConfirmationDayKey.value = null
+            mutableRegenerationConfirmation.value = null
         }
         return currentTime
     }

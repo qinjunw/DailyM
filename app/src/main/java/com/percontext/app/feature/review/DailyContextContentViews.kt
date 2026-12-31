@@ -43,12 +43,21 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
+import com.percontext.app.domain.dailycontext.DailyContextFailureCode
+import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.ui.theme.HairlineColor
 import com.percontext.app.ui.theme.InkColor
 import com.percontext.app.ui.theme.LocalColor
 import com.percontext.app.ui.theme.MutedColor
 import com.percontext.app.ui.theme.SurfaceColor
+
+internal fun DailyContextFailureCode.confirmationMessage(): String? = when (this) {
+    DailyContextFailureCode.SOURCES_CHANGED -> "转写已变化，本次未发送。"
+    DailyContextFailureCode.PROVIDER_CHANGED -> "模型服务或模型已变化，本次未发送。"
+    DailyContextFailureCode.UNCONFIRMED -> "无法核实原任务的发送范围，本次未发送。"
+    else -> null
+}
 
 @Composable
 internal fun DailyContextPreview(
@@ -73,7 +82,8 @@ internal fun DailyContextPreview(
             }
             context.status == DailyContextStatus.FAILED -> {
                 Text(
-                    text = "刷新失败，显示上次回顾",
+                    text = context.failureCode?.confirmationMessage()?.plus("已保留上次回顾。")
+                        ?: "刷新失败，显示上次回顾",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -120,6 +130,7 @@ internal fun DailyContextPreview(
             Text(
                 when {
                     refreshing -> "刷新中…"
+                    context.failureCode?.requiresConfirmation == true -> "重新确认发送范围"
                     context.status == DailyContextStatus.FAILED -> "重试刷新"
                     else -> "刷新回顾"
                 },
@@ -277,18 +288,33 @@ private fun dailyContextSections(content: DailyContextContent) = listOf(
 
 @Composable
 internal fun RegenerationConfirmationDialog(
+    confirmation: ConfirmationRequired,
+    replacing: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("重新生成回顾？") },
+        title = { Text(if (replacing) "重新生成回顾？" else "确认发送范围") },
         text = {
-            Text("当天录音的可用转写与现有回顾不一致。重新生成会覆盖现有回顾，请确认已经做好备份。")
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (confirmation.changedAgain) {
+                    Text("转写或模型服务再次变化，请重新确认。")
+                }
+                val scope = confirmation.scope
+                Text("将 ${scope.dayKey}（${scope.zoneId}）的 ${confirmation.sourceCount} 条转写发送至")
+                Text("${confirmation.providerName}\n${confirmation.baseUrl}\n模型：${confirmation.model}")
+                if (replacing) {
+                    Text("生成成功后将覆盖上次回顾，请确认已备份。")
+                }
+            }
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("确认并重新生成")
+                Text(if (replacing) "确认并重新生成" else "确认并生成")
             }
         },
         dismissButton = {

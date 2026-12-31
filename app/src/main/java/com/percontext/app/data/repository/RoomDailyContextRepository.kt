@@ -105,12 +105,14 @@ class RoomDailyContextRepository(
         zoneId: String,
         status: DailyContextStatus,
         updatedAtMillis: Long,
-    ): DailyContextEntity = dao.findEntity(dayKey)?.copy(
-        zoneId = zoneId,
-        status = status.name,
-        updatedAtMillis = updatedAtMillis,
-        failureCode = null,
-    ) ?: DailyContextEntity(
+    ): DailyContextEntity = dao.findEntity(dayKey)?.let { previous ->
+        previous.copy(
+            zoneId = if (previous.structuredJson == null) zoneId else previous.zoneId,
+            status = status.name,
+            updatedAtMillis = updatedAtMillis,
+            failureCode = null,
+        )
+    } ?: DailyContextEntity(
         dayKey = dayKey,
         zoneId = zoneId,
         title = null,

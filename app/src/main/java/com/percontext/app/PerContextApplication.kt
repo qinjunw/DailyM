@@ -15,6 +15,7 @@ import com.percontext.app.data.repository.RoomTranscriptRepository
 import com.percontext.app.data.repository.RoomVoiceRecordRepository
 import com.percontext.app.data.settings.createAppearanceSettingsRepository
 import com.percontext.app.data.settings.createLlmSettingsRepository
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.GenerateDailyContextUseCase
 import com.percontext.app.domain.dailycontext.RequestDailyContextUseCase
 import com.percontext.app.domain.asr.RequestTranscriptionUseCase
@@ -92,10 +93,8 @@ class AppContainer(
         GenerateDailyContextUseCase(
             contextRepository = dailyContextRepository,
             sourceRepository = dailyContextSourceRepository,
-            llmProvider = OpenAiCompatibleLlmProvider(
-                httpClient = createLlmHttpClient(),
-                settingsRepository = llmSettingsRepository,
-            ),
+            settingsRepository = llmSettingsRepository,
+            llmProvider = OpenAiCompatibleLlmProvider(createLlmHttpClient()),
         )
     }
     private val requestDailyContextUseCase = RequestDailyContextUseCase(
@@ -136,8 +135,8 @@ class AppContainer(
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,
-        allowChangedInput: Boolean,
-    ) = requestDailyContextUseCase(dayKey, zoneId, allowChangedInput)
+        confirmedScope: DailyContextScope?,
+    ) = requestDailyContextUseCase(dayKey, zoneId, confirmedScope)
 
     override suspend fun saveProviderSettings(providerId: String, apiKey: String?, baseUrl: String, model: String) =
         llmSettingsRepository.save(providerId, apiKey, baseUrl, model)
@@ -150,6 +149,5 @@ class AppContainer(
 
     suspend fun transcribeRecord(recordId: String) = transcribeRecordUseCase(recordId)
 
-    suspend fun generateDailyContext(dayKey: String, zoneId: String) =
-        generateDailyContextUseCase(dayKey, zoneId)
+    suspend fun generateDailyContext(scope: DailyContextScope) = generateDailyContextUseCase(scope)
 }

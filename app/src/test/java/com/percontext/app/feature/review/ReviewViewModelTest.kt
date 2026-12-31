@@ -2,6 +2,8 @@ package com.percontext.app.feature.review
 
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
+import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
 import com.percontext.app.domain.model.RecordingSummary
@@ -79,18 +81,24 @@ class ReviewViewModelTest {
         viewModel.requestDailyContext()
 
         assertEquals(
-            listOf(Triple("2026-08-12", "Asia/Hong_Kong", false)),
+            listOf(Triple("2026-08-12", "Asia/Hong_Kong", null)),
             gateway.requests,
         )
     }
 
     @Test
-    fun `changed input asks for confirmation before retrying with override`() = runTest {
+    fun `confirmation applies only to the scope shown to the user`() = runTest {
         val instant = hongKongInstant(2026, Calendar.AUGUST, 27)
+        val scope = DailyContextScope("2026-08-27", "Asia/Hong_Kong", "input", "provider")
+        val confirmation = ConfirmationRequired(
+            scope, 2, "自定义服务", "https://example.org/v1", "test-model", false,
+        )
+        val changed = confirmation.copy(scope = scope.copy(inputFingerprint = "changed"), changedAgain = true)
         val gateway = FakeReviewGateway(
             requestResults = ArrayDeque(
                 listOf(
-                    DailyContextRequestResult.INPUT_CHANGED,
+                    confirmation,
+                    changed,
                     DailyContextRequestResult.QUEUED,
                 ),
             ),
@@ -102,22 +110,52 @@ class ReviewViewModelTest {
 
         viewModel.requestDailyContext()
 
-        assertEquals("2026-08-27", viewModel.regenerationConfirmationDayKey.value)
+        assertEquals(confirmation, viewModel.regenerationConfirmation.value)
         assertEquals(
-            listOf(Triple("2026-08-27", "Asia/Hong_Kong", false)),
+            listOf(Triple("2026-08-27", "Asia/Hong_Kong", null)),
             gateway.requests,
         )
 
-        viewModel.confirmRegeneration()
+        viewModel.confirmRegeneration(scope)
+        assertEquals(changed, viewModel.regenerationConfirmation.value)
+        viewModel.confirmRegeneration(scope)
+        assertEquals(changed, viewModel.regenerationConfirmation.value)
+        viewModel.confirmRegeneration(changed.scope)
 
-        assertEquals(null, viewModel.regenerationConfirmationDayKey.value)
+        assertEquals(null, viewModel.regenerationConfirmation.value)
         assertEquals(
             listOf(
-                Triple("2026-08-27", "Asia/Hong_Kong", false),
-                Triple("2026-08-27", "Asia/Hong_Kong", true),
+                Triple("2026-08-27", "Asia/Hong_Kong", null),
+                Triple("2026-08-27", "Asia/Hong_Kong", scope),
+                Triple("2026-08-27", "Asia/Hong_Kong", changed.scope),
             ),
             gateway.requests,
         )
+    }
+
+    @Test
+    fun `changing day or dismissing the dialog discards the pending confirmation`() = runTest {
+        val scope = DailyContextScope("2026-08-27", "Asia/Hong_Kong", "input", "provider")
+        val confirmation = ConfirmationRequired(
+            scope, 1, "自定义服务", "https://example.org/v1", "test-model", false,
+        )
+        val gateway = FakeReviewGateway(
+            requestResults = ArrayDeque(listOf(confirmation, confirmation)),
+        )
+        val viewModel = ReviewViewModel(
+            gateway,
+            MutableReviewTimeProvider(reviewTime(2026, Calendar.AUGUST, 27, 12, 0, scope.zoneId)),
+        )
+
+        viewModel.requestDailyContext()
+        viewModel.dismissRegenerationConfirmation()
+        viewModel.confirmRegeneration(scope)
+        viewModel.requestDailyContext()
+        viewModel.selectDay("2026-08-28")
+        viewModel.confirmRegeneration(scope)
+
+        assertEquals(null, viewModel.regenerationConfirmation.value)
+        assertEquals(listOf(null, null), gateway.requests.map { it.third })
     }
 
     @Test
@@ -319,14 +357,14 @@ private class FakeReviewGateway(
         )
     }
 
-    val requests = mutableListOf<Triple<String, String, Boolean>>()
+    val requests = mutableListOf<Triple<String, String, DailyContextScope?>>()
 
     override suspend fun requestDailyContext(
         dayKey: String,
         zoneId: String,
-        allowChangedInput: Boolean,
+        confirmedScope: DailyContextScope?,
     ): DailyContextRequestResult {
-        requests += Triple(dayKey, zoneId, allowChangedInput)
+        requests += Triple(dayKey, zoneId, confirmedScope)
         return requestResults.removeFirstOrNull() ?: DailyContextRequestResult.QUEUED
     }
 }

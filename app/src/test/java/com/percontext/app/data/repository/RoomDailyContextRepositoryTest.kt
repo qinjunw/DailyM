@@ -99,6 +99,21 @@ class RoomDailyContextRepositoryTest {
         assertEquals("每日回顾", restored.content?.title)
     }
 
+    @Test
+    fun `refresh in another time zone keeps the displayed reviews zone until success`() = runTest {
+        val repository = RoomDailyContextRepository(FakeDailyContextDao())
+        val original = successfulContext()
+        repository.saveSuccessful(original, emptyList())
+        repository.markQueued(original.dayKey, "UTC", 110L)
+        assertEquals(original.zoneId, repository.find(original.dayKey)?.zoneId)
+        repository.markProcessing(original.dayKey, "UTC", "new fingerprint", 120L)
+        assertEquals(original.zoneId, repository.find(original.dayKey)?.zoneId)
+        repository.markFailed(original.dayKey, "UTC", DailyContextFailureCode.CANCELLED, 130L)
+        assertEquals(original.zoneId, repository.find(original.dayKey)?.zoneId)
+        repository.saveSuccessful(original.copy(zoneId = "UTC"), emptyList())
+        assertEquals("UTC", repository.find(original.dayKey)?.zoneId)
+    }
+
     private fun successfulContext() = DailyContext(
         dayKey = "2026-08-27",
         zoneId = "Asia/Hong_Kong",

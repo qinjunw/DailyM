@@ -47,6 +47,7 @@ import com.percontext.app.domain.appearance.ThemeMode
 import com.percontext.app.domain.dailycontext.DailyContext
 import com.percontext.app.domain.dailycontext.DailyContextContent
 import com.percontext.app.domain.dailycontext.DailyContextRequestResult
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.dailycontext.dayKeyAt
 import com.percontext.app.domain.dailycontext.localDayRange
@@ -541,7 +542,11 @@ private class LayoutFixture(withContext: Boolean) : RecordingFeatureGateway, Pla
     override fun seekTo(recordId: String, fraction: Float) = Unit
     override fun stop(recordId: String) = Unit
     override fun release() = Unit
-    override suspend fun requestDailyContext(dayKey: String, zoneId: String, allowChangedInput: Boolean): DailyContextRequestResult {
+    override suspend fun requestDailyContext(
+        dayKey: String,
+        zoneId: String,
+        confirmedScope: DailyContextScope?,
+    ): DailyContextRequestResult {
         reviewRequests += dayKey
         return DailyContextRequestResult.QUEUED
     }

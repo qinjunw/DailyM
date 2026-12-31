@@ -1,7 +1,7 @@
 package com.percontext.app.domain.llm
 
 fun interface LlmProvider {
-    suspend fun generate(request: LlmRequest): LlmResponse
+    suspend fun generate(request: LlmRequest, connection: LlmConnection): LlmResponse
 }
 
 data class LlmRequest(

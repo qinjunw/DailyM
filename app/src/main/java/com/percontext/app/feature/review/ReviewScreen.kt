@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.percontext.app.domain.dailycontext.DailyContext
+import com.percontext.app.domain.dailycontext.DailyContextRequestResult.ConfirmationRequired
+import com.percontext.app.domain.dailycontext.DailyContextScope
 import com.percontext.app.domain.dailycontext.DailyContextStatus
 import com.percontext.app.domain.model.RecordingSummary
 import com.percontext.app.ui.component.CalendarDayLayout
@@ -65,8 +67,8 @@ fun ReviewRoute(
     onOpenSettings: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val regenerationConfirmationDayKey by
-        viewModel.regenerationConfirmationDayKey.collectAsStateWithLifecycle()
+    val regenerationConfirmation by
+        viewModel.regenerationConfirmation.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -85,7 +87,7 @@ fun ReviewRoute(
         onSelectDay = viewModel::selectDay,
         onRequestDailyContext = viewModel::requestDailyContext,
         onOpenSettings = onOpenSettings,
-        showRegenerationConfirmation = regenerationConfirmationDayKey == state.selectedDayKey,
+        regenerationConfirmation = regenerationConfirmation,
         onConfirmRegeneration = viewModel::confirmRegeneration,
         onDismissRegenerationConfirmation = viewModel::dismissRegenerationConfirmation,
     )
@@ -100,8 +102,8 @@ fun ReviewScreen(
     onSelectDay: (String) -> Unit,
     onRequestDailyContext: () -> Unit,
     onOpenSettings: () -> Unit,
-    showRegenerationConfirmation: Boolean = false,
-    onConfirmRegeneration: () -> Unit = {},
+    regenerationConfirmation: ConfirmationRequired? = null,
+    onConfirmRegeneration: (DailyContextScope) -> Unit = {},
     onDismissRegenerationConfirmation: () -> Unit = {},
 ) {
     var recordingsOpen by remember(state.selectedDayKey) { mutableStateOf(false) }
@@ -158,9 +160,13 @@ fun ReviewScreen(
             )
         }
     }
-    if (showRegenerationConfirmation) {
+    if (regenerationConfirmation?.scope?.dayKey == state.selectedDayKey &&
+        regenerationConfirmation.scope.zoneId == state.zoneId
+    ) {
         RegenerationConfirmationDialog(
-            onConfirm = onConfirmRegeneration,
+            confirmation = regenerationConfirmation,
+            replacing = state.selectedContext?.content != null,
+            onConfirm = { onConfirmRegeneration(regenerationConfirmation.scope) },
             onDismiss = onDismissRegenerationConfirmation,
         )
     }
@@ -384,24 +390,13 @@ private fun SelectedDaySection(
                 )
                 context?.status == DailyContextStatus.QUEUED ||
                     context?.status == DailyContextStatus.PROCESSING -> GeneratingContent(context)
-                transcriptCount == 0 -> EmptyDayContent()
                 else -> GenerateContent(
-                    failed = context?.status == DailyContextStatus.FAILED,
+                    context = context,
+                    hasTranscripts = transcriptCount > 0,
                     onGenerate = onRequestDailyContext,
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun EmptyDayContent() {
-    Button(
-        onClick = {},
-        enabled = false,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text("生成回顾")
     }
 }
 
@@ -421,20 +416,29 @@ private fun GeneratingContent(context: DailyContext) {
 
 @Composable
 private fun GenerateContent(
-    failed: Boolean,
+    context: DailyContext?,
+    hasTranscripts: Boolean,
     onGenerate: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        val failed = context?.status == DailyContextStatus.FAILED
         if (failed) {
             Text(
-                text = "生成失败",
+                text = context?.failureCode?.confirmationMessage() ?: "生成失败",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(12.dp))
         }
-        Button(onClick = onGenerate, modifier = Modifier.fillMaxWidth()) {
-            Text(if (failed) "重新生成" else "生成回顾")
+        Button(onClick = onGenerate, enabled = hasTranscripts, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                when {
+                    !hasTranscripts && failed -> "暂无可用转写"
+                    context?.failureCode?.requiresConfirmation == true -> "重新确认发送范围"
+                    failed -> "重新生成"
+                    else -> "生成回顾"
+                },
+            )
         }
     }
 }
